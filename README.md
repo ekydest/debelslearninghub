@@ -75,6 +75,21 @@ Once pushed, the **Android CI** GitHub Action in `.github/workflows/android-ci.y
 
 ---
 
+## Publishing Release v1.0.0 (Downloadable APK)
+This repository includes `.github/workflows/release.yml`, which automatically builds an installable Android `.apk` and attaches it to a public **GitHub Release** (`v1.0.0`) for visitors to download:
+
+1. Push the latest changes from AI Studio to your GitHub repository.
+2. In GitHub, either:
+   - Open the **Actions** tab → select **Release v1.0.0 APK** → click **Run workflow** (`v1.0.0`), **or**
+   - Push a Git tag locally:
+     ```bash
+     git tag v1.0.0
+     git push origin v1.0.0
+     ```
+3. *(Optional for Play Store signing)* Add `RELEASE_KEYSTORE_BASE64`, `STORE_PASSWORD`, and `KEY_PASSWORD` under **Settings → Secrets and variables → Actions** to build a release-signed `.apk` and `.aab` automatically. Without those secrets, the workflow publishes a ready-to-install APK cleanly.
+
+---
+
 ## Security & Role-Based Access Control
 - **Roles:** `STUDENT`, `INSTRUCTOR`, `ADMIN`, `SUPER_ADMIN` enforced server-side in `firestore.rules` via `/user_roles/{userId}`.
 - **Payment Integrity:** Student clients can only submit `PENDING` receipt records for Moniepoint MFB (`8224910078`) and cannot self-verify payments or mint certificates without an Admin-verified payment record.
