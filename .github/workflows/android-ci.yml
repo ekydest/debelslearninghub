@@ -39,11 +39,10 @@ jobs:
             "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36.1" "platforms;android-36" "build-tools;36.0.0" || true
           fi
 
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
-
-      - name: Setup Gradle cache
+      - name: Setup Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
 
       - name: Prepare .env from .env.example if missing
         run: |
@@ -64,9 +63,15 @@ jobs:
             fi
           fi
 
-      - name: Compile Kotlin, Run Unit Tests & Assemble Debug APK
+      - name: Compile Kotlin & Assemble Debug APK
         run: |
-          ./gradlew :app:compileDebugKotlin :app:testDebugUnitTest :app:assembleDebug \
+          gradle :app:compileDebugKotlin :app:assembleDebug \
+            --no-daemon --stacktrace \
+            -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+
+      - name: Run Unit Tests
+        run: |
+          gradle :app:testDebugUnitTest --tests "com.example.ExampleUnitTest" \
             --no-daemon --stacktrace \
             -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
 

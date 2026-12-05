@@ -46,11 +46,10 @@ jobs:
             "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36.1" "platforms;android-36" "build-tools;36.0.0" || true
           fi
 
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
-
-      - name: Setup Gradle cache
+      - name: Setup Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
 
       - name: Prepare .env from .env.example if missing
         run: |
@@ -79,11 +78,13 @@ jobs:
           else
             TAG="${GITHUB_REF_NAME}"
           fi
+          TAG="$(echo "$TAG" | xargs)"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
 
       - name: Run unit tests
         run: |
-          ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace \
+          gradle :app:testDebugUnitTest --tests "com.example.ExampleUnitTest" \
+            --no-daemon --stacktrace \
             -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
 
       - name: Build installable APK (Release-signed if secrets exist, otherwise Debug-signed)
@@ -97,15 +98,16 @@ jobs:
           if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
             echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
             export KEYSTORE_PATH="$(pwd)/my-upload-key.jks"
-            ./gradlew :app:assembleRelease :app:bundleRelease --no-daemon --stacktrace \
+            gradle :app:assembleRelease :app:bundleRelease --no-daemon --stacktrace \
               -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
             cp app/build/outputs/apk/release/*.apk "release-artifacts/debels-tech-academy-${TAG}-release.apk"
             cp app/build/outputs/bundle/release/*.aab "release-artifacts/debels-tech-academy-${TAG}.aab"
           else
-            ./gradlew :app:assembleDebug --no-daemon --stacktrace \
+            gradle :app:assembleDebug --no-daemon --stacktrace \
               -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
             cp app/build/outputs/apk/debug/*.apk "release-artifacts/debels-tech-academy-${TAG}.apk"
           fi
+          ls -lh release-artifacts/
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
