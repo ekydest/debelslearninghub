@@ -3,7 +3,7 @@
 Thank you for helping improve **Debels Tech Academy** (**DEBELS ICT SOLUTIONS**)!
 
 ## Development Setup
-1. Install **Android Studio** (Ladybug or newer) with JDK 17.
+1. Install **Android Studio** (Ladybug or newer) with JDK 21.
 2. Clone the repository and open the root folder in Android Studio.
 3. Copy `.env.example` to `.env` if needed for local Gradle Secrets plugin builds:
    ```bash

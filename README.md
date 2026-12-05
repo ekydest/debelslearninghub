@@ -38,8 +38,8 @@
 
 ---
 
-## Local Build & Setup
-1. **Prerequisites:** Android Studio (Ladybug+), Android SDK 36, JDK 17.
+## Local Build & Getting the APK File
+1. **Prerequisites:** Android Studio (Ladybug+), Android SDK 36 (36.1), JDK 21.
 2. **Environment File:**
    ```bash
    cp .env.example .env
@@ -48,6 +48,8 @@
    ```bash
    ./gradlew :app:testDebugUnitTest :app:assembleDebug
    ```
+   The installable APK is generated at `app/build/outputs/apk/debug/app-debug.apk`.
+   You can also generate the APK/AAB directly from the **AI Studio settings menu** (**Generate APK / AAB**), or download it from your GitHub **Actions** artifacts / **Releases** page.
 4. **Deploy / Test Firestore Rules (optional local Firebase CLI):**
    ```bash
    firebase emulators:exec --only firestore "node --test firestore.test.js"
