@@ -1,0 +1,569 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import com.example.data.model.Academy
+import com.example.data.model.PaymentRecord
+import com.example.data.model.PricingPlan
+import com.example.data.model.UserProfile
+import com.example.data.model.UserRole
+import com.example.data.remote.BankPaymentConfig
+import com.example.ui.components.MoniepointBankDetailsCard
+import com.example.ui.components.ReceiptPreviewDialog
+import com.example.ui.components.StatusBadge
+import com.example.ui.theme.AcademicGold
+import com.example.ui.theme.CrimsonAlert
+import com.example.ui.theme.ElectricBlue
+import com.example.ui.theme.EmeraldVerified
+import com.example.ui.theme.SubtlePurple
+import com.example.ui.viewmodel.AcademyDashboardState
+import com.example.util.ReceiptImageHelper
+
+private enum class AdminModule(val label: String) {
+    OVERVIEW("Overview"),
+    USERS("Users & Roles"),
+    ACADEMIES("Academies & Courses"),
+    CERTIFICATES("Certificates"),
+    FINANCE("Finance & Receipts"),
+    CMS("Website CMS"),
+    ANALYTICS("Analytics & Audit")
+}
+
+@Composable
+fun SuperAdminPortalScreen(
+    state: AcademyDashboardState,
+    onSeedCatalog: () -> Unit,
+    onUpdateUserRole: (UserProfile, String, String) -> Unit,
+    onCreateAcademy: (String, String, String, String) -> Unit,
+    onCreateCourse: (Academy, String, String, String, Long, Long, String) -> Unit,
+    onUpdateCertStatus: (String, String, String) -> Unit,
+    onUpdatePricing: (PricingPlan, Long) -> Unit,
+    onReviewBankPayment: (PaymentRecord, String, Boolean, String) -> Unit,
+    onUpsertCms: (String?, String, String, String, String, String) -> Unit
+) {
+    var activeModule by remember { mutableStateOf(AdminModule.OVERVIEW) }
+
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Column(modifier = Modifier.widthIn(max = 960.dp).fillMaxSize()) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(AdminModule.entries) { mod ->
+                    FilterChip(
+                        selected = activeModule == mod,
+                        onClick = { activeModule = mod },
+                        label = { Text(mod.label) },
+                        modifier = Modifier.testTag("admin_tab_${mod.name.lowercase()}")
+                    )
+                }
+            }
+
+            when (activeModule) {
+                AdminModule.OVERVIEW -> AdminOverviewTab(state, onSeedCatalog)
+                AdminModule.USERS -> AdminUsersTab(state, onUpdateUserRole)
+                AdminModule.ACADEMIES -> AdminAcademiesCoursesTab(state, onCreateAcademy, onCreateCourse)
+                AdminModule.CERTIFICATES -> AdminCertificatesTab(state, onUpdateCertStatus)
+                AdminModule.FINANCE -> AdminFinanceTab(state, onUpdatePricing, onReviewBankPayment)
+                AdminModule.CMS -> AdminCmsTab(state, onUpsertCms)
+                AdminModule.ANALYTICS -> AdminAnalyticsAuditTab(state)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminOverviewTab(state: AcademyDashboardState, onSeedCatalog: () -> Unit) {
+    val totalRevenue = state.adminPayments.filter { it.status == "VERIFIED" }.sumOf { it.amountNgn }
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.AdminPanelSettings, contentDescription = null, tint = ElectricBlue)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("${state.role.name} Control Center", style = MaterialTheme.typography.headlineMedium)
+            }
+        }
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                KpiCard("Users", "${state.adminUsers.size}", ElectricBlue, Modifier.weight(1f))
+                KpiCard("Academies", "${state.academies.size}", SubtlePurple, Modifier.weight(1f))
+                KpiCard("Courses", "${state.courses.size}", AcademicGold, Modifier.weight(1f))
+            }
+        }
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                KpiCard("Certificates", "${state.adminCertificates.size}", EmeraldVerified, Modifier.weight(1f))
+                KpiCard("Payments", "${state.adminPayments.size}", ElectricBlue, Modifier.weight(1f))
+                KpiCard("Revenue", BankPaymentConfig.formatNgn(totalRevenue), EmeraldVerified, Modifier.weight(1f))
+            }
+        }
+        item {
+            Button(
+                onClick = onSeedCatalog,
+                modifier = Modifier.fillMaxWidth().testTag("admin_seed_catalog_button")
+            ) {
+                Icon(Icons.Default.Sync, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Sync / Initialize Default Academies A–G in Firestore")
+            }
+        }
+        item { Text("Recent Contact Inquiries (${state.adminMessages.size})", style = MaterialTheme.typography.titleLarge) }
+        items(state.adminMessages.take(5), key = { it.id.ifBlank { it.subject } }) { msg ->
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(msg.subject, style = MaterialTheme.typography.titleMedium)
+                        StatusBadge(msg.status, ElectricBlue)
+                    }
+                    Text("${msg.senderName} (${msg.senderEmail})", style = MaterialTheme.typography.bodySmall)
+                    Text(msg.message, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun KpiCard(label: String, value: String, color: Color, modifier: Modifier = Modifier) {
+    Card(modifier = modifier, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Column(modifier = Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(value, style = MaterialTheme.typography.titleLarge, color = color)
+            Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun AdminUsersTab(
+    state: AcademyDashboardState,
+    onUpdateUserRole: (UserProfile, String, String) -> Unit
+) {
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { Text("User & Role Management", style = MaterialTheme.typography.headlineMedium) }
+        items(state.adminUsers, key = { it.userId }) { u ->
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(u.fullName, style = MaterialTheme.typography.titleMedium)
+                            Text("${u.email} • ${u.country}", style = MaterialTheme.typography.bodySmall)
+                        }
+                        StatusBadge("${u.role} / ${u.accountStatus}", if (u.accountStatus == "ACTIVE") EmeraldVerified else CrimsonAlert)
+                    }
+                    if (state.role == UserRole.SUPER_ADMIN) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("STUDENT", "INSTRUCTOR", "ADMIN").forEach { r ->
+                                OutlinedButton(
+                                    onClick = { onUpdateUserRole(u, r, u.accountStatus) },
+                                    modifier = Modifier.weight(1f)
+                                ) { Text(r.take(5)) }
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val nextStatus = if (u.accountStatus == "ACTIVE") "SUSPENDED" else "ACTIVE"
+                                    onUpdateUserRole(u, u.role, nextStatus)
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) { Text(if (u.accountStatus == "ACTIVE") "Suspend" else "Activate") }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminAcademiesCoursesTab(
+    state: AcademyDashboardState,
+    onCreateAcademy: (String, String, String, String) -> Unit,
+    onCreateCourse: (Academy, String, String, String, Long, Long, String) -> Unit
+) {
+    var code by remember { mutableStateOf("H") }
+    var acadTitle by remember { mutableStateOf("") }
+    var acadDesc by remember { mutableStateOf("") }
+    var acadTopics by remember { mutableStateOf("") }
+
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Create New Academy Category", style = MaterialTheme.typography.titleLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = code, onValueChange = { code = it }, label = { Text("Code") }, singleLine = true, modifier = Modifier.width(80.dp))
+                        OutlinedTextField(value = acadTitle, onValueChange = { acadTitle = it }, label = { Text("Academy Title") }, singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                    OutlinedTextField(value = acadDesc, onValueChange = { acadDesc = it }, label = { Text("Description") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = acadTopics, onValueChange = { acadTopics = it }, label = { Text("Topics (comma-separated)") }, modifier = Modifier.fillMaxWidth())
+                    Button(
+                        onClick = {
+                            if (acadTitle.isNotBlank() && acadDesc.isNotBlank()) {
+                                onCreateAcademy(code, acadTitle, acadDesc, acadTopics)
+                                acadTitle = ""
+                                acadDesc = ""
+                                acadTopics = ""
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("create_academy_button")
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Create Academy")
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(modifier = Modifier.padding(8.dp)) {
+                    Text("Published Academies (${state.academies.size})", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(8.dp))
+                    state.academies.forEach { a ->
+                        Text("• Academy ${a.code}: ${a.title} (${a.topics.size} topics)", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminCertificatesTab(
+    state: AcademyDashboardState,
+    onUpdateCertStatus: (String, String, String) -> Unit
+) {
+    var reason by remember { mutableStateOf("Administrative verification audit") }
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { Text("Issued Certificates Registry", style = MaterialTheme.typography.headlineMedium) }
+        item {
+            OutlinedTextField(
+                value = reason,
+                onValueChange = { reason = it },
+                label = { Text("Audit Reason for Status Change") },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        items(state.adminCertificates, key = { it.certificateNumber }) { cert ->
+            val color = when (cert.status) {
+                "VALID" -> EmeraldVerified
+                "SUSPENDED" -> AcademicGold
+                else -> CrimsonAlert
+            }
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("${cert.studentName} • ${cert.certificateNumber}", style = MaterialTheme.typography.titleMedium)
+                        StatusBadge(cert.status, color)
+                    }
+                    Text("${cert.courseName} (${cert.certificateLevel})", style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { onUpdateCertStatus(cert.id, "VALID", "Reinstated by Admin") }, modifier = Modifier.weight(1f)) { Text("Valid") }
+                        OutlinedButton(onClick = { onUpdateCertStatus(cert.id, "SUSPENDED", reason) }, modifier = Modifier.weight(1f)) { Text("Suspend") }
+                        OutlinedButton(onClick = { onUpdateCertStatus(cert.id, "REVOKED", reason) }, modifier = Modifier.weight(1f)) { Text("Revoke") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminFinanceTab(
+    state: AcademyDashboardState,
+    onUpdatePricing: (PricingPlan, Long) -> Unit,
+    onReviewBankPayment: (PaymentRecord, String, Boolean, String) -> Unit
+) {
+    var statusFilter by remember { mutableStateOf("ALL") }
+    var previewPayment by remember { mutableStateOf<PaymentRecord?>(null) }
+
+    val filteredPayments = remember(state.adminPayments, statusFilter) {
+        if (statusFilter == "ALL") state.adminPayments
+        else state.adminPayments.filter { it.status == statusFilter }
+    }
+
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item { Text("Certification Pricing Configuration (NGN)", style = MaterialTheme.typography.headlineMedium) }
+        items(state.pricingPlans, key = { it.id }) { plan ->
+            var priceText by remember(plan.id, plan.priceNgn) { mutableStateOf(plan.priceNgn.toString()) }
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(plan.title, style = MaterialTheme.typography.titleMedium)
+                        Text("Current: ${BankPaymentConfig.formatNgn(plan.priceNgn)}", style = MaterialTheme.typography.bodySmall)
+                    }
+                    OutlinedTextField(
+                        value = priceText,
+                        onValueChange = { priceText = it },
+                        label = { Text("NGN") },
+                        singleLine = true,
+                        modifier = Modifier.width(105.dp)
+                    )
+                    Button(onClick = { priceText.toLongOrNull()?.let { onUpdatePricing(plan, it) } }) {
+                        Text("Save")
+                    }
+                }
+            }
+        }
+
+        item { MoniepointBankDetailsCard() }
+
+        item {
+            Text(
+                "Bank Transfer & Deposit Receipts (${filteredPayments.size})",
+                style = MaterialTheme.typography.titleLarge
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(listOf("ALL", "PENDING", "VERIFIED", "REJECTED", "REFUNDED")) { st ->
+                    FilterChip(
+                        selected = statusFilter == st,
+                        onClick = { statusFilter = st },
+                        label = { Text(st) }
+                    )
+                }
+            }
+        }
+
+        items(filteredPayments, key = { it.reference }) { pay ->
+            var reviewNote by remember(pay.reference, pay.verificationNote) {
+                mutableStateOf(
+                    pay.verificationNote.ifBlank { "Confirmed inflow on Moniepoint MFB (8224910078)" }
+                )
+            }
+            val thumb = remember(pay.receiptImageBase64) {
+                ReceiptImageHelper.decodeBase64Bitmap(pay.receiptImageBase64)
+            }
+            val badgeColor = when (pay.status) {
+                "VERIFIED" -> EmeraldVerified
+                "PENDING" -> AcademicGold
+                else -> CrimsonAlert
+            }
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("${pay.studentName} • ${BankPaymentConfig.formatNgn(pay.amountNgn)}", style = MaterialTheme.typography.titleMedium)
+                        StatusBadge(pay.status, badgeColor)
+                    }
+                    Text("${pay.courseTitle} (${pay.tier}) • ${pay.channel}", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "Sender: ${pay.payerName} (${pay.payerBank.ifBlank { "N/A" }}) • Bank Ref: ${pay.transferReference.ifBlank { "N/A" }} • Portal Ref: ${pay.reference}",
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                    if (thumb != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { previewPayment = pay }
+                        ) {
+                            Image(
+                                bitmap = thumb.asImageBitmap(),
+                                contentDescription = "Uploaded receipt for ${pay.reference}",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(pay.receiptFileName, style = MaterialTheme.typography.labelMedium)
+                                Text("Tap thumbnail to inspect full receipt", style = MaterialTheme.typography.bodySmall, color = ElectricBlue)
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = reviewNote,
+                        onValueChange = { reviewNote = it },
+                        label = { Text("Verification / Rejection Note") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { onReviewBankPayment(pay, "VERIFIED", true, reviewNote) },
+                            modifier = Modifier.weight(1f).testTag("admin_verify_${pay.reference}")
+                        ) {
+                            Text("Verify")
+                        }
+                        OutlinedButton(
+                            onClick = { onReviewBankPayment(pay, "REJECTED", false, reviewNote) },
+                            modifier = Modifier.weight(1f).testTag("admin_reject_${pay.reference}")
+                        ) {
+                            Text("Reject")
+                        }
+                        OutlinedButton(
+                            onClick = { onReviewBankPayment(pay, "REFUNDED", false, reviewNote) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Refund")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    previewPayment?.let { pay ->
+        ReceiptPreviewDialog(
+            receiptBase64 = pay.receiptImageBase64,
+            title = "Inspect Receipt • ${pay.reference}",
+            onDismiss = { previewPayment = null }
+        )
+    }
+}
+
+@Composable
+private fun AdminCmsTab(
+    state: AcademyDashboardState,
+    onUpsertCms: (String?, String, String, String, String, String) -> Unit
+) {
+    var cmsType by remember { mutableStateOf("ANNOUNCEMENT") }
+    var slug by remember { mutableStateOf("update-2026") }
+    var title by remember { mutableStateOf("") }
+    var subtitle by remember { mutableStateOf("") }
+    var body by remember { mutableStateOf("") }
+
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item { Text("Website Content Management (CMS)", style = MaterialTheme.typography.headlineMedium) }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Publish Website Page / Announcement / Blog / FAQ", style = MaterialTheme.typography.titleMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("ANNOUNCEMENT", "BLOG", "FAQ", "PAGE").forEach { t ->
+                            FilterChip(selected = cmsType == t, onClick = { cmsType = t }, label = { Text(t) })
+                        }
+                    }
+                    OutlinedTextField(value = slug, onValueChange = { slug = it }, label = { Text("Slug") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = subtitle, onValueChange = { subtitle = it }, label = { Text("Subtitle") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = body, onValueChange = { body = it }, label = { Text("Body Content") }, minLines = 3, modifier = Modifier.fillMaxWidth())
+                    Button(
+                        onClick = {
+                            if (title.isNotBlank() && body.isNotBlank()) {
+                                onUpsertCms(null, cmsType, slug, title, subtitle, body)
+                                title = ""
+                                subtitle = ""
+                                body = ""
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("cms_publish_button")
+                    ) {
+                        Text("Publish to Live Website")
+                    }
+                }
+            }
+        }
+        items(state.cmsContent, key = { it.id }) { doc ->
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                    StatusBadge(doc.contentType, ElectricBlue)
+                    Text(doc.title, style = MaterialTheme.typography.titleMedium)
+                    Text(doc.body, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminAnalyticsAuditTab(state: AcademyDashboardState) {
+    val barValues = listOf(
+        "Users" to state.adminUsers.size.coerceAtLeast(1),
+        "Courses" to state.courses.size.coerceAtLeast(1),
+        "Certs" to state.adminCertificates.size.coerceAtLeast(1),
+        "Payments" to state.adminPayments.size.coerceAtLeast(1)
+    )
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item { Text("Platform Analytics & Audit Logs", style = MaterialTheme.typography.headlineMedium) }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text("Key Activity Metrics", style = MaterialTheme.typography.titleMedium)
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Canvas(modifier = Modifier.fillMaxWidth().height(120.dp)) {
+                        val maxVal = barValues.maxOf { it.second }.toFloat().coerceAtLeast(1f)
+                        val barWidth = size.width / (barValues.size * 2f)
+                        val colors = listOf(ElectricBlue, SubtlePurple, EmeraldVerified, AcademicGold)
+                        barValues.forEachIndexed { idx, (_, value) ->
+                            val ratio = value / maxVal
+                            val barH = size.height * ratio * 0.85f
+                            val left = idx * barWidth * 2f + barWidth * 0.5f
+                            drawRect(
+                                color = colors[idx % colors.size],
+                                topLeft = Offset(left, size.height - barH),
+                                size = Size(barWidth, barH)
+                            )
+                        }
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
+                        barValues.forEach { (lbl, v) ->
+                            Text("$lbl ($v)", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+        }
+        item { Text("Immutable Audit Logs (${state.auditLogs.size})", style = MaterialTheme.typography.titleLarge) }
+        items(state.auditLogs, key = { it.id.ifBlank { "${it.action}_${it.targetId}" } }) { log ->
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                    Text("${log.action} • ${log.targetType}/${log.targetId}", style = MaterialTheme.typography.titleSmall, color = ElectricBlue)
+                    Text("${log.actorEmail}: ${log.details}", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+}

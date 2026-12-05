@@ -1,0 +1,41 @@
+# Gradle & Build outputs
+.gradle/
+.kotlin/
+build/
+/build/
+app/build/
+.build-outputs/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# IDE files
+*.iml
+.idea/
+!.idea/codeStyles/
+/.idea/caches
+/.idea/libraries
+/.idea/modules.xml
+/.idea/workspace.xml
+/.idea/navEditor.xml
+/.idea/assetWizardSettings.xml
+
+# Secrets & Keystores (never commit private keys or signing keystores)
+.env
+local.properties
+/local.properties
+*.jks
+*.keystore
+debug.keystore
+my-upload-key.jks
+*-debug.log
+
+# Node & Firebase emulator artifacts
+node_modules/
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+
+# OS metadata
+.DS_Store
+Thumbs.db

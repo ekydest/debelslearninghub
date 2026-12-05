@@ -1,11 +1,80 @@
-<div align="center">
+# Debels Tech Academy (Android LMS & Digital Certification Platform)
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+**Parent Organization:** DEBELS ICT SOLUTIONS  
+**Tagline:** *Learn Technology. Build Skills. Earn Recognition.*  
+**Primary Market & Currency:** Nigeria & Africa — Nigerian Naira (`NGN` / `₦`)
 
-  <h1>Built with AI Studio</h2>
+---
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+## Overview
+**Debels Tech Academy** is a Kotlin + Jetpack Compose Android Learning Management System (LMS), practical training lab workspace, and QR-verifiable digital certification platform backed by Firebase Authentication and Cloud Firestore.
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+### Key Capabilities
+- **7 Specialized Academies (A–G) + Dynamic Admin Academies:**
+  - **Academy A:** ICT Fundamentals
+  - **Academy B:** Programming & Software Development
+  - **Academy C:** Cybersecurity (isolated educational training sandboxes)
+  - **Academy D:** Computer Engineering
+  - **Academy E:** Networking
+  - **Academy F:** Artificial Intelligence
+  - **Academy G:** Database & Cloud Engineering
+- **Interactive Learning & Assessments:** Structured lessons, isolated practical labs, randomized final examinations (`>=70%` pass threshold), and instructor grading queues.
+- **Bank Transfer & Direct Deposit Payments (Moniepoint MFB):**
+  - Students pay certification fees via **Bank Transfer** or **Direct Bank Deposit** to:
+    - **Account Name:** `Debels ICT Solutions`
+    - **Account Number:** `8224910078`
+    - **Bank Name:** `Moniepoint MFB`
+  - Students upload their payment receipt / deposit slip image using the zero-permission Android Photo Picker (`PickVisualMedia`), track verification status (`PENDING`, `VERIFIED`, `REJECTED`, `REFUNDED`), and re-upload updated receipts if needed.
+  - Admins inspect uploaded receipts directly inside the **Finance & Receipts** portal and approve or reject with an audit trail.
+- **Verifiable Digital Certificates:** Certificate generation (`PdfDocument` + ZXing QR code + `FileProvider` sharing) is gated by verified coursework/exams **and** Admin-verified payment receipts enforced in `firestore.rules`.
 
-</div>
+---
+
+## Architecture & Tech Stack
+- **UI:** Kotlin, Jetpack Compose, Material Design 3, adaptive `NavigationBar` / `NavigationRail`, Light & Dark Theme persisted with DataStore.
+- **Auth:** Firebase Authentication + Google Sign-In via Jetpack Credential Manager (`GetSignInWithGoogleOption`).
+- **Database & Security:** Cloud Firestore (`R.string.firestore_database_id`) with zero-trust `firestore.rules`, schema blueprint (`firebase-blueprint.json`), immutable `audit_logs`, and `@firebase/rules-unit-testing` test suite (`firestore.test.js`).
+- **CI/CD:** GitHub Actions workflow (`.github/workflows/android-ci.yml`) running Kotlin compilation, unit tests, and Debug APK builds on every push/PR.
+
+---
+
+## Local Build & Setup
+1. **Prerequisites:** Android Studio (Ladybug+), Android SDK 36, JDK 17.
+2. **Environment File:**
+   ```bash
+   cp .env.example .env
+   ```
+3. **Run Unit Tests & Build Debug APK:**
+   ```bash
+   ./gradlew :app:testDebugUnitTest :app:assembleDebug
+   ```
+4. **Deploy / Test Firestore Rules (optional local Firebase CLI):**
+   ```bash
+   firebase emulators:exec --only firestore "node --test firestore.test.js"
+   ```
+
+---
+
+## Publishing to GitHub
+You can publish this project to GitHub in either of two ways:
+
+### Option A: Directly from Google AI Studio
+Open the AI Studio settings menu and select **Push to GitHub** to create or connect your repository directly.
+
+### Option B: Using Git CLI
+From your exported project folder:
+```bash
+git init -b main
+git add .
+git commit -m "feat: Debels Tech Academy with Moniepoint bank transfer receipt verification"
+git remote add origin https://github.com/<your-username>/debels-tech-academy-android.git
+git push -u origin main
+```
+
+Once pushed, the **Android CI** GitHub Action in `.github/workflows/android-ci.yml` automatically compiles, tests, and uploads a Debug APK artifact.
+
+---
+
+## Security & Role-Based Access Control
+- **Roles:** `STUDENT`, `INSTRUCTOR`, `ADMIN`, `SUPER_ADMIN` enforced server-side in `firestore.rules` via `/user_roles/{userId}`.
+- **Payment Integrity:** Student clients can only submit `PENDING` receipt records for Moniepoint MFB (`8224910078`) and cannot self-verify payments or mint certificates without an Admin-verified payment record.

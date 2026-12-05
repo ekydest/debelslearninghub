@@ -1,0 +1,401 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile with PII isolated to owner and admins",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "fullName": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "country": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "bio": { "type": "string" },
+        "role": { "type": "string", "enum": ["STUDENT", "INSTRUCTOR", "ADMIN", "SUPER_ADMIN"] },
+        "accountStatus": { "type": "string", "enum": ["ACTIVE", "SUSPENDED"] },
+        "streakDays": { "type": "integer" },
+        "achievementPoints": { "type": "integer" },
+        "emailNotifications": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "fullName", "email", "phone", "country", "role", "accountStatus", "streakDays", "achievementPoints", "emailNotifications", "createdAt", "updatedAt"]
+    },
+    "UserRoleRecord": {
+      "title": "UserRoleRecord",
+      "description": "Server-validated role assignment record for RBAC",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "email": { "type": "string" },
+        "role": { "type": "string", "enum": ["STUDENT", "INSTRUCTOR", "ADMIN", "SUPER_ADMIN"] },
+        "assignedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "email", "role", "assignedBy", "createdAt", "updatedAt"]
+    },
+    "Academy": {
+      "title": "Academy",
+      "description": "Learning academy category (A-G and Super Admin custom academies)",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "iconName": { "type": "string" },
+        "topics": { "type": "array" },
+        "published": { "type": "boolean" },
+        "sortOrder": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "title", "description", "iconName", "topics", "published", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "Course": {
+      "title": "Course",
+      "description": "Academy course metadata and enrollment pricing",
+      "type": "object",
+      "properties": {
+        "academyId": { "type": "string" },
+        "academyName": { "type": "string" },
+        "title": { "type": "string" },
+        "summary": { "type": "string" },
+        "level": { "type": "string", "enum": ["BEGINNER", "INTERMEDIATE", "ADVANCED", "PROFESSIONAL"] },
+        "durationHours": { "type": "integer" },
+        "priceNgn": { "type": "integer" },
+        "certificateTier": { "type": "string", "enum": ["STANDARD", "PREMIUM", "PROFESSIONAL"] },
+        "instructorId": { "type": "string" },
+        "instructorName": { "type": "string" },
+        "prerequisites": { "type": "string" },
+        "lessonCount": { "type": "integer" },
+        "published": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["academyId", "academyName", "title", "summary", "level", "durationHours", "priceNgn", "certificateTier", "instructorId", "instructorName", "prerequisites", "lessonCount", "published", "createdAt", "updatedAt"]
+    },
+    "CourseLesson": {
+      "title": "CourseLesson",
+      "description": "Individual lesson module inside a course",
+      "type": "object",
+      "properties": {
+        "courseId": { "type": "string" },
+        "sectionTitle": { "type": "string" },
+        "title": { "type": "string" },
+        "contentType": { "type": "string", "enum": ["VIDEO", "TEXT", "CODE", "LAB", "QUIZ"] },
+        "bodyMarkdown": { "type": "string" },
+        "codeSnippet": { "type": "string" },
+        "videoUrl": { "type": "string" },
+        "attachmentName": { "type": "string" },
+        "durationMinutes": { "type": "integer" },
+        "orderIndex": { "type": "integer" },
+        "published": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["courseId", "sectionTitle", "title", "contentType", "bodyMarkdown", "codeSnippet", "videoUrl", "attachmentName", "durationMinutes", "orderIndex", "published", "createdAt", "updatedAt"]
+    },
+    "PracticalLab": {
+      "title": "PracticalLab",
+      "description": "Isolated interactive coding, networking, electronics, or cybersecurity lab",
+      "type": "object",
+      "properties": {
+        "courseId": { "type": "string" },
+        "academyId": { "type": "string" },
+        "instructorId": { "type": "string" },
+        "title": { "type": "string" },
+        "domain": { "type": "string", "enum": ["PROGRAMMING", "CYBERSECURITY", "NETWORKING", "ENGINEERING", "AI", "CLOUD"] },
+        "prompt": { "type": "string" },
+        "starterCode": { "type": "string" },
+        "expectedKeywords": { "type": "array" },
+        "isolatedModeNote": { "type": "string" },
+        "maxPoints": { "type": "integer" },
+        "published": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["courseId", "academyId", "instructorId", "title", "domain", "prompt", "starterCode", "expectedKeywords", "isolatedModeNote", "maxPoints", "published", "createdAt", "updatedAt"]
+    },
+    "Examination": {
+      "title": "Examination",
+      "description": "Course certification examination configuration",
+      "type": "object",
+      "properties": {
+        "courseId": { "type": "string" },
+        "instructorId": { "type": "string" },
+        "title": { "type": "string" },
+        "durationMinutes": { "type": "integer" },
+        "passMarkPercent": { "type": "integer" },
+        "maxAttempts": { "type": "integer" },
+        "randomizeQuestions": { "type": "boolean" },
+        "randomizeOptions": { "type": "boolean" },
+        "scheduledAtText": { "type": "string" },
+        "published": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["courseId", "instructorId", "title", "durationMinutes", "passMarkPercent", "maxAttempts", "randomizeQuestions", "randomizeOptions", "scheduledAtText", "published", "createdAt", "updatedAt"]
+    },
+    "ExamQuestion": {
+      "title": "ExamQuestion",
+      "description": "Question bank item belonging to an examination",
+      "type": "object",
+      "properties": {
+        "examId": { "type": "string" },
+        "prompt": { "type": "string" },
+        "questionType": { "type": "string", "enum": ["MCQ", "TRUE_FALSE", "SHORT_ANSWER", "PRACTICAL"] },
+        "options": { "type": "array" },
+        "correctOptionIndex": { "type": "integer" },
+        "correctAnswerText": { "type": "string" },
+        "points": { "type": "integer" },
+        "published": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["examId", "prompt", "questionType", "options", "correctOptionIndex", "correctAnswerText", "points", "published", "createdAt"]
+    },
+    "PricingPlan": {
+      "title": "PricingPlan",
+      "description": "Editable certification pricing plan in NGN",
+      "type": "object",
+      "properties": {
+        "tier": { "type": "string", "enum": ["STANDARD", "PREMIUM", "PROFESSIONAL"] },
+        "title": { "type": "string" },
+        "priceNgn": { "type": "integer" },
+        "features": { "type": "array" },
+        "published": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tier", "title", "priceNgn", "features", "published", "createdAt", "updatedAt"]
+    },
+    "CmsContent": {
+      "title": "CmsContent",
+      "description": "Admin-managed public website pages, announcements, FAQs, testimonials, and blog posts",
+      "type": "object",
+      "properties": {
+        "contentType": { "type": "string", "enum": ["PAGE", "BANNER", "ANNOUNCEMENT", "FAQ", "TESTIMONIAL", "BLOG", "CONTACT", "FOOTER"] },
+        "slug": { "type": "string" },
+        "title": { "type": "string" },
+        "subtitle": { "type": "string" },
+        "body": { "type": "string" },
+        "authorName": { "type": "string" },
+        "published": { "type": "boolean" },
+        "sortOrder": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["contentType", "slug", "title", "subtitle", "body", "authorName", "published", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "Enrollment": {
+      "title": "Enrollment",
+      "description": "Student enrollment and progress summary for a course",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "courseId": { "type": "string" },
+        "courseTitle": { "type": "string" },
+        "academyId": { "type": "string" },
+        "progressPercent": { "type": "integer" },
+        "completedLessonsCount": { "type": "integer" },
+        "totalLessonsCount": { "type": "integer" },
+        "completedLabIds": { "type": "array" },
+        "lastLessonId": { "type": "string" },
+        "examPassed": { "type": "boolean" },
+        "bestExamScore": { "type": "integer" },
+        "certEligible": { "type": "boolean" },
+        "certPaid": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["ACTIVE", "COMPLETED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "courseId", "courseTitle", "academyId", "progressPercent", "completedLessonsCount", "totalLessonsCount", "completedLabIds", "lastLessonId", "examPassed", "bestExamScore", "certEligible", "certPaid", "status", "createdAt", "updatedAt"]
+    },
+    "LessonProgress": {
+      "title": "LessonProgress",
+      "description": "Per-lesson completion and quiz score record",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "courseId": { "type": "string" },
+        "lessonId": { "type": "string" },
+        "completed": { "type": "boolean" },
+        "quizScorePercent": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "courseId", "lessonId", "completed", "quizScorePercent", "createdAt", "updatedAt"]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "In-app and email dispatch notification item",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "category": { "type": "string", "enum": ["ENROLLMENT", "EXAM", "PAYMENT", "CERTIFICATE", "ANNOUNCEMENT"] },
+        "unread": { "type": "boolean" },
+        "emailDispatched": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "message", "category", "unread", "emailDispatched", "createdAt"]
+    },
+    "LabSubmission": {
+      "title": "LabSubmission",
+      "description": "Student submission for an isolated practical lab exercise",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "studentName": { "type": "string" },
+        "labId": { "type": "string" },
+        "courseId": { "type": "string" },
+        "instructorId": { "type": "string" },
+        "submissionText": { "type": "string" },
+        "autoScore": { "type": "integer" },
+        "instructorScore": { "type": "integer" },
+        "feedback": { "type": "string" },
+        "status": { "type": "string", "enum": ["SUBMITTED", "GRADED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "studentName", "labId", "courseId", "instructorId", "submissionText", "autoScore", "instructorScore", "feedback", "status", "createdAt", "updatedAt"]
+    },
+    "ExamAttempt": {
+      "title": "ExamAttempt",
+      "description": "Student examination attempt with automated and manual scores",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "studentName": { "type": "string" },
+        "examId": { "type": "string" },
+        "courseId": { "type": "string" },
+        "instructorId": { "type": "string" },
+        "attemptNumber": { "type": "integer" },
+        "objectiveScorePercent": { "type": "integer" },
+        "finalScorePercent": { "type": "integer" },
+        "passed": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["AUTO_GRADED", "PENDING_REVIEW", "GRADED"] },
+        "feedback": { "type": "string" },
+        "shortAnswersSummary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "studentName", "examId", "courseId", "instructorId", "attemptNumber", "objectiveScorePercent", "finalScorePercent", "passed", "status", "feedback", "shortAnswersSummary", "createdAt", "updatedAt"]
+    },
+    "PaymentRecord": {
+      "title": "PaymentRecord",
+      "description": "NGN Bank Transfer or Direct Bank Deposit payment and uploaded receipt verification record",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "studentName": { "type": "string" },
+        "studentEmail": { "type": "string" },
+        "courseId": { "type": "string" },
+        "courseTitle": { "type": "string" },
+        "paymentType": { "type": "string", "enum": ["COURSE", "CERTIFICATION", "PACKAGE"] },
+        "tier": { "type": "string", "enum": ["STANDARD", "PREMIUM", "PROFESSIONAL", "COURSE"] },
+        "amountNgn": { "type": "integer" },
+        "currency": { "type": "string" },
+        "reference": { "type": "string" },
+        "channel": { "type": "string", "enum": ["BANK_TRANSFER", "DIRECT_BANK_DEPOSIT"] },
+        "bankName": { "type": "string" },
+        "accountName": { "type": "string" },
+        "accountNumber": { "type": "string" },
+        "payerName": { "type": "string" },
+        "payerBank": { "type": "string" },
+        "transferReference": { "type": "string" },
+        "receiptFileName": { "type": "string" },
+        "receiptImageBase64": { "type": "string" },
+        "verificationNote": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "VERIFIED", "REJECTED", "REFUNDED"] },
+        "verifiedOnBackend": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "studentName", "studentEmail", "courseId", "courseTitle", "paymentType",
+        "tier", "amountNgn", "currency", "reference", "channel", "bankName", "accountName",
+        "accountNumber", "payerName", "payerBank", "transferReference", "receiptFileName",
+        "receiptImageBase64", "verificationNote", "status", "verifiedOnBackend", "createdAt", "updatedAt"
+      ]
+    },
+    "CertificateRecord": {
+      "title": "CertificateRecord",
+      "description": "Verifiable digital certificate issued after course, exam, and payment verification",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "studentName": { "type": "string" },
+        "courseId": { "type": "string" },
+        "courseName": { "type": "string" },
+        "academyName": { "type": "string" },
+        "certificateNumber": { "type": "string" },
+        "verificationCode": { "type": "string" },
+        "certificateLevel": { "type": "string", "enum": ["STANDARD", "PREMIUM", "PROFESSIONAL"] },
+        "organizationName": { "type": "string" },
+        "issuedDateText": { "type": "string" },
+        "status": { "type": "string", "enum": ["VALID", "REVOKED", "SUSPENDED"] },
+        "revocationReason": { "type": "string" },
+        "publicVerifiable": { "type": "boolean" },
+        "paymentReference": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "studentName", "courseId", "courseName", "academyName", "certificateNumber", "verificationCode", "certificateLevel", "organizationName", "issuedDateText", "status", "revocationReason", "publicVerifiable", "paymentReference", "createdAt", "updatedAt"]
+    },
+    "ContactMessage": {
+      "title": "ContactMessage",
+      "description": "Contact inquiry submitted by user",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderEmail": { "type": "string" },
+        "subject": { "type": "string" },
+        "message": { "type": "string" },
+        "status": { "type": "string", "enum": ["NEW", "RESOLVED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "senderName", "senderEmail", "subject", "message", "status", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable administrative action audit trail",
+      "type": "object",
+      "properties": {
+        "actorId": { "type": "string" },
+        "actorEmail": { "type": "string" },
+        "action": { "type": "string" },
+        "targetType": { "type": "string" },
+        "targetId": { "type": "string" },
+        "details": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorId", "actorEmail", "action", "targetType", "targetId", "details", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "User profiles" },
+    "/user_roles/{userId}": { "schema": { "$ref": "#/entities/UserRoleRecord" }, "description": "RBAC user roles" },
+    "/academies/{academyId}": { "schema": { "$ref": "#/entities/Academy" }, "description": "Learning academies" },
+    "/courses/{courseId}": { "schema": { "$ref": "#/entities/Course" }, "description": "Courses" },
+    "/courses/{courseId}/lessons/{lessonId}": { "schema": { "$ref": "#/entities/CourseLesson" }, "description": "Course lessons" },
+    "/practical_labs/{labId}": { "schema": { "$ref": "#/entities/PracticalLab" }, "description": "Practical labs" },
+    "/examinations/{examId}": { "schema": { "$ref": "#/entities/Examination" }, "description": "Examinations" },
+    "/examinations/{examId}/questions/{questionId}": { "schema": { "$ref": "#/entities/ExamQuestion" }, "description": "Exam question bank" },
+    "/pricing_plans/{planId}": { "schema": { "$ref": "#/entities/PricingPlan" }, "description": "Pricing plans" },
+    "/cms_content/{docId}": { "schema": { "$ref": "#/entities/CmsContent" }, "description": "Editable website CMS content" },
+    "/users/{userId}/enrollments/{enrollmentId}": { "schema": { "$ref": "#/entities/Enrollment" }, "description": "User course enrollments" },
+    "/users/{userId}/lesson_progress/{progressId}": { "schema": { "$ref": "#/entities/LessonProgress" }, "description": "User lesson completion" },
+    "/users/{userId}/notifications/{notificationId}": { "schema": { "$ref": "#/entities/NotificationItem" }, "description": "User notifications" },
+    "/lab_submissions/{submissionId}": { "schema": { "$ref": "#/entities/LabSubmission" }, "description": "Practical lab submissions" },
+    "/exam_attempts/{attemptId}": { "schema": { "$ref": "#/entities/ExamAttempt" }, "description": "Examination attempts" },
+    "/payments/{paymentId}": { "schema": { "$ref": "#/entities/PaymentRecord" }, "description": "Payment records" },
+    "/certificates/{certificateId}": { "schema": { "$ref": "#/entities/CertificateRecord" }, "description": "Issued certificates" },
+    "/contact_messages/{messageId}": { "schema": { "$ref": "#/entities/ContactMessage" }, "description": "Contact messages" },
+    "/audit_logs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Admin audit logs" }
+  }
+}

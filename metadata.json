@@ -1,0 +1,6 @@
+{
+  "name": "Debels Academy",
+  "description": "Technology education, practical labs, examinations, and verifiable digital certification platform by Debels ICT Solutions.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
