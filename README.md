@@ -88,7 +88,8 @@ This repository includes `.github/workflows/release.yml`, which automatically bu
      git tag v1.0.0
      git push origin v1.0.0
      ```
-3. *(Optional for Play Store signing)* Add `RELEASE_KEYSTORE_BASE64`, `STORE_PASSWORD`, and `KEY_PASSWORD` under **Settings → Secrets and variables → Actions** to build a release-signed `.apk` and `.aab` automatically. Without those secrets, the workflow publishes a ready-to-install APK cleanly.
+3. *(Optional for Firebase Auth in CI-built APKs)* If `app/google-services.json` is omitted when pushing to GitHub, base64-encode `app/google-services.json` and save it as a GitHub Actions secret named `GOOGLE_SERVICES_JSON_BASE64` so Firebase Auth & Firestore are bundled into GitHub Release APKs.
+4. *(Optional for Play Store signing)* Add `RELEASE_KEYSTORE_BASE64`, `STORE_PASSWORD`, and `KEY_PASSWORD` under **Settings → Secrets and variables → Actions** to build a release-signed `.apk` and `.aab` automatically. Without those secrets, the workflow publishes a ready-to-install APK cleanly.
 
 ---
 
