@@ -87,7 +87,7 @@ jobs:
             --no-daemon --stacktrace \
             -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
 
-      - name: Build installable APK (Release-signed if secrets exist, otherwise Debug-signed)
+      - name: Build installable APK
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
