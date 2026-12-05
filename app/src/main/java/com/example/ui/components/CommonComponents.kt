@@ -4,6 +4,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -11,14 +12,19 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -58,6 +64,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -65,10 +72,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.model.Course
 import com.example.data.remote.BankPaymentConfig
 import com.example.ui.theme.AcademicGold
@@ -94,6 +104,162 @@ fun academyIconFor(iconName: String): ImageVector = when (iconName.lowercase()) 
     "psychology" -> Icons.Default.Psychology
     "cloud" -> Icons.Default.Cloud
     else -> Icons.Default.School
+}
+
+@DrawableRes
+fun courseImageFor(courseId: String, academyId: String = ""): Int = when {
+    courseId.contains("ict", ignoreCase = true) || academyId == "acad_a" -> R.drawable.img_course_ict
+    courseId.contains("python", ignoreCase = true) || academyId == "acad_b" -> R.drawable.img_course_code
+    courseId.contains("cyber", ignoreCase = true) || academyId == "acad_c" -> R.drawable.img_lab_banner
+    courseId.contains("arduino", ignoreCase = true) || courseId.contains("embedded", ignoreCase = true) || academyId == "acad_d" -> R.drawable.img_course_hardware
+    courseId.contains("net", ignoreCase = true) || academyId == "acad_e" -> R.drawable.img_hero_banner
+    courseId.contains("ai", ignoreCase = true) || academyId == "acad_f" -> R.drawable.img_course_ai
+    courseId.contains("cloud", ignoreCase = true) || courseId.contains("postgres", ignoreCase = true) || academyId == "acad_g" -> R.drawable.img_students_campus
+    else -> R.drawable.img_course_code
+}
+
+@Composable
+fun DebelsLogoBadge(
+    size: Dp = 36.dp,
+    modifier: Modifier = Modifier
+) {
+    Image(
+        painter = painterResource(id = R.drawable.debels_logo_mark),
+        contentDescription = "Debels ICT Solutions emblem",
+        contentScale = ContentScale.Crop,
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .border(1.5.dp, Color(0xFF38BDF8).copy(alpha = 0.7f), CircleShape)
+    )
+}
+
+data class StudentShowcaseHighlight(
+    val title: String,
+    val subtitle: String,
+    val tag: String,
+    @DrawableRes val imageRes: Int,
+    val courseId: String
+)
+
+val debelsStudentHighlights: List<StudentShowcaseHighlight> = listOf(
+    StudentShowcaseHighlight(
+        title = "Collaborative Coding Cohorts",
+        subtitle = "Students building real backend & web projects",
+        tag = "CAMPUS LIFE",
+        imageRes = R.drawable.img_students_campus,
+        courseId = "course_cloud_postgres"
+    ),
+    StudentShowcaseHighlight(
+        title = "Full-Stack Pair Programming",
+        subtitle = "Python, React & REST APIs in active mentorship",
+        tag = "ACADEMY B",
+        imageRes = R.drawable.img_course_code,
+        courseId = "course_python_fullstack"
+    ),
+    StudentShowcaseHighlight(
+        title = "Embedded & Robotics Bench",
+        subtitle = "Arduino sensors, multimeters & PC diagnostics",
+        tag = "ACADEMY D",
+        imageRes = R.drawable.img_course_hardware,
+        courseId = "course_embedded_arduino"
+    ),
+    StudentShowcaseHighlight(
+        title = "Applied AI & Data Workflows",
+        subtitle = "Neural models & structured prompt engineering",
+        tag = "ACADEMY F",
+        imageRes = R.drawable.img_course_ai,
+        courseId = "course_ai_applied"
+    ),
+    StudentShowcaseHighlight(
+        title = "Workplace ICT & Analytics",
+        subtitle = "Excel dashboards, docs & digital operations",
+        tag = "ACADEMY A",
+        imageRes = R.drawable.img_course_ict,
+        courseId = "course_ict_office"
+    )
+)
+
+@Composable
+fun TechStudentsGalleryCarousel(
+    courses: List<Course>,
+    onCourseClick: (Course) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    LazyRow(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(horizontal = 2.dp)
+    ) {
+        items(debelsStudentHighlights, key = { it.title }) { item ->
+            val targetCourse = courses.firstOrNull { it.id == item.courseId }
+            Card(
+                modifier = Modifier
+                    .width(268.dp)
+                    .height(172.dp)
+                    .clickable(enabled = targetCourse != null) {
+                        targetCourse?.let(onCourseClick)
+                    }
+                    .testTag("student_showcase_${item.courseId}"),
+                shape = RoundedCornerShape(18.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Image(
+                        painter = painterResource(id = item.imageRes),
+                        contentDescription = item.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color.Transparent,
+                                        Color(0xFF0B1723).copy(alpha = 0.35f),
+                                        Color(0xFF0B1723).copy(alpha = 0.92f)
+                                    )
+                                )
+                            )
+                            .padding(14.dp)
+                    ) {
+                        Surface(
+                            color = ElectricBlue.copy(alpha = 0.9f),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.align(Alignment.TopStart)
+                        ) {
+                            Text(
+                                text = item.tag,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.align(Alignment.BottomStart)) {
+                            Text(
+                                text = item.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = item.subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFCBD5E1),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -125,80 +291,139 @@ fun CourseCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val levelColor = when (course.level) {
+        "BEGINNER" -> EmeraldVerified
+        "INTERMEDIATE" -> ElectricBlue
+        "ADVANCED" -> SubtlePurple
+        else -> AcademicGold
+    }
+
     Card(
         modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
             .testTag("course_card_${course.id}"),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        shape = MaterialTheme.shapes.medium
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+        shape = RoundedCornerShape(18.dp)
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+        Column {
+            // Visual Course Header Graphic
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(152.dp)
             ) {
-                StatusBadge(text = course.academyName, color = ElectricBlue)
-                StatusBadge(
-                    text = course.level,
-                    color = when (course.level) {
-                        "BEGINNER" -> EmeraldVerified
-                        "INTERMEDIATE" -> ElectricBlue
-                        "ADVANCED" -> SubtlePurple
-                        else -> AcademicGold
+                Image(
+                    painter = painterResource(id = courseImageFor(course.id, course.academyId)),
+                    contentDescription = "${course.title} visual cover",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color(0xFF0B1723).copy(alpha = 0.25f),
+                                    Color(0xFF0B1723).copy(alpha = 0.88f)
+                                )
+                            )
+                        )
+                        .padding(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().align(Alignment.TopStart),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            color = Color(0xFF0B1723).copy(alpha = 0.85f),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = course.academyName,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color(0xFF93C5FD),
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                        Surface(
+                            color = levelColor.copy(alpha = 0.92f),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = course.level,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            )
+                        }
                     }
-                )
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-            Text(
-                text = course.title,
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = course.summary,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "${course.durationHours}h • ${course.instructorName}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = if (course.priceNgn == 0L) "Free Tuition" else BankPaymentConfig.formatNgn(course.priceNgn),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = EmeraldVerified
-                )
-            }
-            if (isEnrolled) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        Icons.Default.Verified,
-                        contentDescription = "Enrolled",
-                        tint = EmeraldVerified,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
+
                     Text(
-                        text = "Enrolled • $progressPercent% Complete",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = EmeraldVerified
+                        text = course.title,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.align(Alignment.BottomStart)
                     )
+                }
+            }
+
+            Column(modifier = Modifier.padding(14.dp)) {
+                Text(
+                    text = course.summary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "${course.durationHours}h • ${course.instructorName}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Surface(
+                        color = EmeraldVerified.copy(alpha = 0.12f),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            text = if (course.priceNgn == 0L) "Free Tuition" else BankPaymentConfig.formatNgn(course.priceNgn),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = EmeraldVerified,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                if (isEnrolled) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Default.Verified,
+                            contentDescription = "Enrolled",
+                            tint = EmeraldVerified,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Enrolled • $progressPercent% Complete",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = EmeraldVerified
+                        )
+                    }
                 }
             }
         }

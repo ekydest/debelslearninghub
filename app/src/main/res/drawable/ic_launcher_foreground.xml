@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/debels_app_icon"
+        android:drawable="@drawable/debels_logo_mark"
         android:gravity="center" />
 </layer-list>

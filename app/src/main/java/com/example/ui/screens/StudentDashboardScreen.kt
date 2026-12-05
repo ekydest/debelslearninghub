@@ -341,9 +341,10 @@ private fun CertificatesTabList(
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Column(modifier = Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Image(
-                            painter = painterResource(id = R.drawable.img_cert_seal),
-                            contentDescription = "Certificate Seal",
-                            modifier = Modifier.size(84.dp)
+                            painter = painterResource(id = R.drawable.debels_logo_mark),
+                            contentDescription = "Debels ICT Solutions Seal",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(88.dp).clip(CircleShape)
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text("No Certificates Earned Yet", style = MaterialTheme.typography.titleMedium)

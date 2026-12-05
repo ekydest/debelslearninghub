@@ -3,6 +3,7 @@ package com.example.util
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -10,6 +11,7 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import androidx.core.content.FileProvider
+import com.example.R
 import com.example.data.model.CertificateRecord
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
@@ -62,10 +64,17 @@ object QrAndPdfGenerator {
 
         // Top Navy Banner
         val headerFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#0B1D3A")
+            color = Color.parseColor("#0B1723")
             style = Paint.Style.FILL
         }
         canvas.drawRect(36f, 36f, 806f, 128f, headerFill)
+
+        // Official Debels ICT Solutions Logo Mark in top-left of certificate banner
+        runCatching {
+            BitmapFactory.decodeResource(context.resources, R.drawable.debels_logo_mark)
+        }.getOrNull()?.let { logoBitmap ->
+            canvas.drawBitmap(logoBitmap, null, RectF(54f, 48f, 122f, 116f), null)
+        }
 
         val orgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
@@ -54,6 +55,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.Academy
@@ -61,10 +63,13 @@ import com.example.data.model.CertificateRecord
 import com.example.data.model.Course
 import com.example.data.remote.BankPaymentConfig
 import com.example.ui.components.CourseCard
+import com.example.ui.components.DebelsLogoBadge
 import com.example.ui.components.MoniepointBankDetailsCard
 import com.example.ui.components.QrCodePreview
 import com.example.ui.components.StatusBadge
+import com.example.ui.components.TechStudentsGalleryCarousel
 import com.example.ui.components.academyIconFor
+import com.example.ui.components.courseImageFor
 import com.example.ui.theme.AcademicGold
 import com.example.ui.theme.CrimsonAlert
 import com.example.ui.theme.DeepNavy
@@ -168,6 +173,15 @@ fun PublicPortalScreen(
             title = { Text(course.title, style = MaterialTheme.typography.titleLarge) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Image(
+                        painter = painterResource(id = courseImageFor(course.id, course.academyId)),
+                        contentDescription = course.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(132.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         StatusBadge(course.academyName, ElectricBlue)
                         StatusBadge(course.level, SubtlePurple)
@@ -213,17 +227,17 @@ private fun PublicHomeContent(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        // Hero Banner
+        // Graphic-First Hero Showcase with Tech Students & Attached Debels Logo Badge
         item {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(210.dp)
-                    .clip(RoundedCornerShape(22.dp))
+                    .height(236.dp)
+                    .clip(RoundedCornerShape(24.dp))
             ) {
                 Image(
-                    painter = painterResource(id = R.drawable.img_hero_banner),
-                    contentDescription = "Debels Tech Academy hero",
+                    painter = painterResource(id = R.drawable.img_students_campus),
+                    contentDescription = "Debels Tech Academy students collaborating",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -232,30 +246,54 @@ private fun PublicHomeContent(
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                listOf(DeepNavy.copy(alpha = 0.45f), DeepNavy.copy(alpha = 0.92f))
+                                listOf(
+                                    Color(0xFF0B1723).copy(alpha = 0.35f),
+                                    Color(0xFF0B1723).copy(alpha = 0.94f)
+                                )
                             )
                         )
                         .padding(18.dp)
                 ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.align(Alignment.TopStart)
+                    ) {
+                        DebelsLogoBadge(size = 40.dp)
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Surface(
+                            color = Color(0xFF0B1723).copy(alpha = 0.82f),
+                            shape = RoundedCornerShape(50.dp)
+                        ) {
+                            Text(
+                                text = "DEBELS ICT SOLUTIONS",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color(0xFF93C5FD),
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+
                     Column(modifier = Modifier.align(Alignment.BottomStart)) {
                         Text(
-                            text = "Africa's Practical Tech & Certification Academy",
+                            text = "Build Real Tech Skills With Africa's Rising Engineers",
                             style = MaterialTheme.typography.headlineMedium,
-                            color = Color.White
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Master Software, Cybersecurity, Engineering & Cloud. Verify every credential with QR.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color(0xFFE2E8F0)
+                            text = "Coding • Cybersecurity • Robotics • Networking • AI & Cloud",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFCBD5E1)
                         )
                         Spacer(modifier = Modifier.height(10.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Button(onClick = onNavigateAcademies, modifier = Modifier.testTag("hero_explore_button")) {
-                                Text("Explore Academies")
+                                Text("All 7 Academies")
                             }
                             OutlinedButton(onClick = onNavigateVerify, modifier = Modifier.testTag("hero_verify_button")) {
-                                Text("Verify Certificate", color = Color.White)
+                                Text("Verify Cert", color = Color.White)
                             }
                         }
                     }
@@ -263,29 +301,109 @@ private fun PublicHomeContent(
             }
         }
 
-        // Announcements from CMS
-        val announcements = state.cmsContent.filter { it.contentType == "ANNOUNCEMENT" }
-        if (announcements.isNotEmpty()) {
-            item {
-                val ann = announcements.first()
-                Surface(
-                    color = ElectricBlue.copy(alpha = 0.1f),
-                    shape = MaterialTheme.shapes.medium
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
-                        Text(ann.title, style = MaterialTheme.typography.titleMedium, color = ElectricBlue)
-                        Text(ann.subtitle, style = MaterialTheme.typography.bodySmall)
+        // Visual Compact Metrics Row
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StatTile("7", "Academies", ElectricBlue, Modifier.weight(1f))
+                StatTile("${state.courses.size}+", "Courses", SubtlePurple, Modifier.weight(1f))
+                StatTile("₦1,500", "Cert From", EmeraldVerified, Modifier.weight(1f))
+                StatTile("QR", "Verified", AcademicGold, Modifier.weight(1f))
+            }
+        }
+
+        // Tech Students & Campus Highlights Gallery
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Tech Students in Action", style = MaterialTheme.typography.titleLarge)
+                TechStudentsGalleryCarousel(
+                    courses = state.courses,
+                    onCourseClick = onCourseClick
+                )
+            }
+        }
+
+        // Featured Academies Visual Strip with Course Artwork
+        item {
+            Text("Explore by Academy", style = MaterialTheme.typography.titleLarge)
+            Spacer(modifier = Modifier.height(8.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(state.academies, key = { it.id }) { acad ->
+                    val selected = selectedAcademyId == acad.id
+                    Card(
+                        modifier = Modifier
+                            .width(196.dp)
+                            .height(136.dp)
+                            .clickable { onSelectAcademy(acad.id) }
+                            .testTag("featured_academy_${acad.code}"),
+                        shape = RoundedCornerShape(18.dp),
+                        elevation = CardDefaults.cardElevation(defaultElevation = if (selected) 6.dp else 3.dp)
+                    ) {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            Image(
+                                painter = painterResource(id = courseImageFor("", acad.id)),
+                                contentDescription = acad.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                if (selected) ElectricBlue.copy(alpha = 0.55f) else Color(0xFF0B1723).copy(alpha = 0.35f),
+                                                if (selected) ElectricBlue.copy(alpha = 0.94f) else Color(0xFF0B1723).copy(alpha = 0.9f)
+                                            )
+                                        )
+                                    )
+                                    .padding(12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().align(Alignment.TopStart),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Surface(
+                                        color = Color.White.copy(alpha = 0.16f),
+                                        shape = RoundedCornerShape(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "ACADEMY ${acad.code}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                    Icon(
+                                        academyIconFor(acad.iconName),
+                                        contentDescription = acad.title,
+                                        tint = Color(0xFF93C5FD),
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                                Text(
+                                    text = acad.title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.align(Alignment.BottomStart)
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
 
-        // Searchable Courses
+        // Search Bar
         item {
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = onSearchChange,
-                placeholder = { Text("Search Python, Cybersecurity, Arduino, SQL, Networking...") },
+                placeholder = { Text("Search Python, Cybersecurity, Arduino, SQL, AI...") },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search courses") },
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
@@ -300,46 +418,10 @@ private fun PublicHomeContent(
             )
         }
 
-        // Statistics Bar
-        item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatTile("7", "Academies", ElectricBlue, Modifier.weight(1f))
-                StatTile("${state.courses.size}+", "Courses", SubtlePurple, Modifier.weight(1f))
-                StatTile("₦1,500", "Cert From", EmeraldVerified, Modifier.weight(1f))
-                StatTile("QR", "Verifiable", AcademicGold, Modifier.weight(1f))
-            }
-        }
-
-        // Featured Academies Horizontal Strip
-        item {
-            Text("Featured Academies", style = MaterialTheme.typography.titleLarge)
-            Spacer(modifier = Modifier.height(8.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(state.academies, key = { it.id }) { acad ->
-                    val selected = selectedAcademyId == acad.id
-                    Card(
-                        modifier = Modifier
-                            .width(200.dp)
-                            .clickable { onSelectAcademy(acad.id) }
-                            .testTag("featured_academy_${acad.code}"),
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
-                        )
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(academyIconFor(acad.iconName), contentDescription = acad.title, tint = ElectricBlue)
-                            Text("Academy ${acad.code}", style = MaterialTheme.typography.labelMedium, color = ElectricBlue)
-                            Text(acad.title, style = MaterialTheme.typography.titleMedium, maxLines = 2)
-                        }
-                    }
-                }
-            }
-        }
-
-        // Popular Courses
+        // Individual Courses with Visual Covers
         item {
             Text(
-                text = if (selectedAcademyId == null) "Popular Courses" else "Filtered Courses",
+                text = if (selectedAcademyId == null) "Featured Courses" else "Filtered Academy Courses",
                 style = MaterialTheme.typography.titleLarge
             )
         }
@@ -354,22 +436,25 @@ private fun PublicHomeContent(
             )
         }
 
-        // How Certification Works
+        // Visual 4-Step Certification Strip
         item {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("How Certification Works", style = MaterialTheme.typography.titleLarge)
-                    listOf(
-                        "1. Enroll & complete all interactive lessons",
-                        "2. Pass isolated practical labs (Code, Cyber, Networking, Hardware)",
-                        "3. Pass the final examination (>=70% pass mark)",
-                        "4. Pay via Moniepoint MFB bank transfer/deposit, upload receipt & download QR-verifiable PDF"
-                    ).forEach { step ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = EmeraldVerified, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(step, style = MaterialTheme.typography.bodyMedium)
-                        }
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("4 Steps to Your Credential", style = MaterialTheme.typography.titleLarge)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        StepTile("1", "Learn", ElectricBlue, Modifier.weight(1f))
+                        StepTile("2", "Labs", SubtlePurple, Modifier.weight(1f))
+                        StepTile("3", "Exam", AcademicGold, Modifier.weight(1f))
+                        StepTile("4", "QR PDF", EmeraldVerified, Modifier.weight(1f))
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.CheckCircle, contentDescription = null, tint = EmeraldVerified, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            "Pass labs & exam (>=70%), pay via Moniepoint MFB bank transfer, upload receipt & download QR PDF.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -377,7 +462,7 @@ private fun PublicHomeContent(
 
         // Pricing Section
         item {
-            Text("Certification Pricing (NGN)", style = MaterialTheme.typography.titleLarge)
+            Text("Certification Tiers (NGN)", style = MaterialTheme.typography.titleLarge)
             Spacer(modifier = Modifier.height(8.dp))
             MoniepointBankDetailsCard()
             Spacer(modifier = Modifier.height(10.dp))
@@ -406,37 +491,86 @@ private fun PublicHomeContent(
             }
         }
 
-        // Testimonials & Footer
+        // Student Success Stories with Visual Avatars
         val stories = state.cmsContent.filter { it.contentType == "TESTIMONIAL" }
         if (stories.isNotEmpty()) {
             item {
                 Text("Student Success Stories", style = MaterialTheme.typography.titleLarge)
             }
             items(stories, key = { it.id }) { story ->
+                val avatarImg = if (story.id.contains("1")) R.drawable.img_course_ai else R.drawable.img_course_ict
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Text(story.title, style = MaterialTheme.typography.titleMedium)
-                        Text(story.subtitle, style = MaterialTheme.typography.labelMedium, color = ElectricBlue)
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(story.body, style = MaterialTheme.typography.bodyMedium)
+                    Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.Top) {
+                        Image(
+                            painter = painterResource(id = avatarImg),
+                            contentDescription = story.authorName,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(54.dp).clip(CircleShape)
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(story.title, style = MaterialTheme.typography.titleMedium)
+                            Text(story.subtitle, style = MaterialTheme.typography.labelMedium, color = ElectricBlue)
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(story.body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
             }
         }
 
+        // Branded Footer with Attached Debels ICT Solutions Logo
         item {
             val footer = state.cmsContent.firstOrNull { it.contentType == "FOOTER" }
             Surface(
-                color = DeepNavy,
-                shape = MaterialTheme.shapes.medium,
+                color = Color(0xFF0B1723),
+                shape = RoundedCornerShape(18.dp),
                 modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)
             ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(footer?.title ?: "DEBELS TECH ACADEMY", style = MaterialTheme.typography.titleMedium, color = Color.White)
-                    Text(footer?.subtitle ?: "DEBELS ICT SOLUTIONS", style = MaterialTheme.typography.bodySmall, color = Color(0xFF93C5FD))
-                    Text(footer?.body ?: "© 2026 DEBELS ICT SOLUTIONS", style = MaterialTheme.typography.bodySmall, color = Color(0xFFCBD5E1))
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.img_debels_logo_full),
+                        contentDescription = "Debels ICT Solutions",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.width(108.dp).height(68.dp).clip(RoundedCornerShape(10.dp))
+                    )
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(footer?.title ?: "DEBELS TECH ACADEMY", style = MaterialTheme.typography.titleMedium, color = Color.White)
+                        Text(footer?.subtitle ?: "DEBELS ICT SOLUTIONS", style = MaterialTheme.typography.bodySmall, color = Color(0xFF93C5FD))
+                        Text(footer?.body ?: "© 2026 DEBELS ICT SOLUTIONS", style = MaterialTheme.typography.bodySmall, color = Color(0xFFCBD5E1))
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun StepTile(step: String, label: String, color: Color, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        color = color.copy(alpha = 0.12f),
+        shape = RoundedCornerShape(12.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Surface(
+                color = color,
+                shape = CircleShape,
+                modifier = Modifier.size(24.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(step, color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                }
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(label, style = MaterialTheme.typography.labelMedium, color = color, fontWeight = FontWeight.SemiBold)
         }
     }
 }

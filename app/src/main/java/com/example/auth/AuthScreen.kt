@@ -2,29 +2,35 @@ package com.example.auth
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,23 +44,27 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.remote.BankPaymentConfig
 import com.example.data.seed.DefaultCatalog
-import com.example.ui.components.StatusBadge
+import com.example.ui.components.TechStudentsGalleryCarousel
 import com.example.ui.components.academyIconFor
+import com.example.ui.components.courseImageFor
 import com.example.ui.theme.AcademicGold
-import com.example.ui.theme.DeepNavy
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.EmeraldVerified
 import com.example.ui.theme.SubtlePurple
 
 @Composable
 fun AuthScreen(
-    onAuthSuccess: () -> Unit
+    firebaseAvailable: Boolean = true,
+    onAuthSuccess: () -> Unit,
+    onExploreAsGuest: () -> Unit = {}
 ) {
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
@@ -68,69 +78,73 @@ fun AuthScreen(
     ) {
         Column(
             modifier = Modifier
-                .widthIn(max = 640.dp)
+                .widthIn(max = 680.dp)
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp)
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            // Hero Brand Header
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(240.dp)
-                    .clip(RoundedCornerShape(24.dp))
+            // Branded Logo Showcase Card (uses attached Debels ICT Solutions logo)
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF0B1723)),
+                shape = RoundedCornerShape(24.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_hero_banner),
-                    contentDescription = "Debels Tech Academy hero banner",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    DeepNavy.copy(alpha = 0.55f),
-                                    DeepNavy.copy(alpha = 0.92f)
-                                )
-                            )
-                        )
-                        .padding(20.dp)
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Column(
-                        modifier = Modifier.align(Alignment.BottomStart),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    Image(
+                        painter = painterResource(id = R.drawable.img_debels_logo_full),
+                        contentDescription = "Debels ICT Solutions Logo",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(170.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                    )
+                    Surface(
+                        color = ElectricBlue.copy(alpha = 0.2f),
+                        shape = RoundedCornerShape(50.dp)
                     ) {
-                        StatusBadge(
-                            text = "DEBELS ICT SOLUTIONS",
-                            color = Color(0xFF60A5FA)
-                        )
                         Text(
                             text = "DEBELS TECH ACADEMY",
-                            style = MaterialTheme.typography.headlineLarge,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Learn Technology. Build Skills. Earn Recognition.",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = Color(0xFFCBD5E1)
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color(0xFF93C5FD),
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
                         )
                     }
+                    Text(
+                        text = "Learn Technology. Build Skills. Earn Recognition.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color(0xFFE2E8F0)
+                    )
                 }
             }
 
-            // Google Sign-In / Registration Card
+            // Tech Students Campus Gallery Strip
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Tech Scholars & Active Learning Labs",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                TechStudentsGalleryCarousel(
+                    courses = DefaultCatalog.courses,
+                    onCourseClick = { onExploreAsGuest() }
+                )
+            }
+
+            // Google Sign-In / Guest Explore Card
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
                 shape = MaterialTheme.shapes.large
             ) {
                 Column(
-                    modifier = Modifier.padding(20.dp),
+                    modifier = Modifier.padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -141,15 +155,28 @@ fun AuthScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Student, Instructor & Admin Access",
+                            text = "Start Learning & Certification",
                             style = MaterialTheme.typography.titleLarge
                         )
                     }
                     Text(
-                        text = "Sign in or register securely with your Google account to access all 7 Academies, interactive labs, certification exams, Moniepoint MFB bank transfer & deposit receipt verification, and verifiable PDF certificates.",
+                        text = "Sign in with Google to enroll in all 7 Academies, run practical labs, take timed exams & earn QR-verifiable certificates.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (!firebaseAvailable) {
+                        Surface(
+                            color = AcademicGold.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text(
+                                text = "Offline Catalog Ready: This build was compiled without google-services.json, so tap 'Explore Academies & Courses' below to browse the full academy visuals and curriculum.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
                     GoogleSignInButton(
                         label = "Sign in or Register with Google",
                         onAuthSuccess = {
@@ -158,6 +185,17 @@ fun AuthScreen(
                         },
                         onAuthError = { errorMessage = it }
                     )
+                    OutlinedButton(
+                        onClick = onExploreAsGuest,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("explore_as_guest_button")
+                    ) {
+                        Icon(Icons.Default.Explore, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Explore Academies & Courses")
+                    }
                     if (!errorMessage.isNullOrBlank()) {
                         Surface(
                             color = MaterialTheme.colorScheme.error.copy(alpha = 0.12f),
@@ -174,46 +212,66 @@ fun AuthScreen(
                 }
             }
 
-            // 7 Academies Preview
+            // Visual Academy Strip
             Text(
                 text = "7 Specialized Academies",
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onBackground
             )
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                DefaultCatalog.academies.forEach { academy ->
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(horizontal = 2.dp)
+            ) {
+                items(DefaultCatalog.academies, key = { it.id }) { academy ->
                     Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        shape = MaterialTheme.shapes.medium
+                        modifier = Modifier
+                            .width(210.dp)
+                            .height(144.dp)
+                            .clickable { onExploreAsGuest() },
+                        shape = RoundedCornerShape(16.dp),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            Image(
+                                painter = painterResource(id = courseImageFor("", academy.id)),
+                                contentDescription = academy.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
                             Box(
                                 modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(ElectricBlue.copy(alpha = 0.12f)),
-                                contentAlignment = Alignment.Center
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                Color(0xFF0B1723).copy(alpha = 0.35f),
+                                                Color(0xFF0B1723).copy(alpha = 0.9f)
+                                            )
+                                        )
+                                    )
+                                    .padding(12.dp)
                             ) {
                                 Icon(
                                     academyIconFor(academy.iconName),
-                                    contentDescription = academy.title,
-                                    tint = ElectricBlue
+                                    contentDescription = null,
+                                    tint = Color(0xFF60A5FA),
+                                    modifier = Modifier.align(Alignment.TopStart).size(24.dp)
                                 )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Academy ${academy.code}: ${academy.title}",
-                                    style = MaterialTheme.typography.titleMedium
-                                )
-                                Text(
-                                    text = academy.topics.take(4).joinToString(" • "),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                Column(modifier = Modifier.align(Alignment.BottomStart)) {
+                                    Text(
+                                        text = "ACADEMY ${academy.code}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFF93C5FD),
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = academy.title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = Color.White,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
