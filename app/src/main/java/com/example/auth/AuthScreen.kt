@@ -26,38 +26,44 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.tasks.await
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -72,6 +78,14 @@ import com.example.ui.theme.AcademicGold
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.EmeraldVerified
 import com.example.ui.theme.SubtlePurple
+import com.google.firebase.FirebaseNetworkException
+import com.google.firebase.auth.FirebaseAuthException
+import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
+import com.google.firebase.auth.FirebaseAuthInvalidUserException
+import com.google.firebase.auth.FirebaseAuthUserCollisionException
+import com.google.firebase.auth.userProfileChangeRequest
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 
 @Composable
 fun AuthScreen(
@@ -251,11 +265,17 @@ private fun AuthSignInCard(
     onAuthError: (String) -> Unit,
     onExploreAsGuest: () -> Unit
 ) {
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val localAuth = remember(context) { LocalAuthManager(context) }
+
+    var fullName by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
     var isRegisterMode by remember { mutableStateOf(false) }
+    var showPassword by remember { mutableStateOf(false) }
+    var isEmailSubmitting by remember { mutableStateOf(false) }
 
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -279,7 +299,7 @@ private fun AuthSignInCard(
                 )
             }
             Text(
-                text = "Sign in with Google, Email/Password, or Super Admin credentials to access all 7 Academies, labs & certificates.",
+                text = "Sign in with Google or register directly with your Email & Password to access all 7 Academies, labs, exams & certificates.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -296,67 +316,239 @@ private fun AuthSignInCard(
                 horizontalArrangement = Arrangement.Center
             ) {
                 HorizontalDivider(modifier = Modifier.weight(1f))
-                Text("  or email / password  ", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    text = "  or email & password  ",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 HorizontalDivider(modifier = Modifier.weight(1f))
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = !isRegisterMode,
+                    onClick = {
+                        isRegisterMode = false
+                        onAuthError("")
+                    },
+                    label = { Text("Sign In") },
+                    modifier = Modifier.weight(1f).testTag("auth_mode_signin")
+                )
+                FilterChip(
+                    selected = isRegisterMode,
+                    onClick = {
+                        isRegisterMode = true
+                        onAuthError("")
+                    },
+                    label = { Text("Register") },
+                    modifier = Modifier.weight(1f).testTag("auth_mode_register")
+                )
+            }
+
+            if (isRegisterMode) {
+                OutlinedTextField(
+                    value = fullName,
+                    onValueChange = { fullName = it },
+                    label = { Text("Full Name *") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("auth_fullname_input")
+                )
             }
 
             OutlinedTextField(
                 value = email,
                 onValueChange = { email = it },
-                label = { Text("Email Address") },
+                label = { Text("Email Address *") },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                 modifier = Modifier.fillMaxWidth().testTag("auth_email_input")
             )
 
             OutlinedTextField(
                 value = password,
                 onValueChange = { password = it },
-                label = { Text("Password") },
+                label = { Text("Password *") },
                 singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
+                visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                trailingIcon = {
+                    IconButton(onClick = { showPassword = !showPassword }) {
+                        Icon(
+                            imageVector = if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                            contentDescription = if (showPassword) "Hide password" else "Show password"
+                        )
+                    }
+                },
                 modifier = Modifier.fillMaxWidth().testTag("auth_password_input")
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Start,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TextButton(onClick = { isRegisterMode = !isRegisterMode }) {
-                    Text(if (isRegisterMode) "Already have an account? Sign In" else "New student? Register account")
-                }
+            if (isRegisterMode) {
+                OutlinedTextField(
+                    value = confirmPassword,
+                    onValueChange = { confirmPassword = it },
+                    label = { Text("Confirm Password *") },
+                    singleLine = true,
+                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth().testTag("auth_confirm_password_input")
+                )
             }
 
             Button(
                 onClick = {
-                    val auth = FirebaseSafety.safeAuth(context)
-                    val cleanEmail = email.trim()
+                    if (isEmailSubmitting) return@Button
+                    val cleanEmail = LocalAuthManager.normalizeEmail(email)
                     if (cleanEmail.isBlank() || password.isBlank()) {
-                        onAuthError("Please enter both email and password.")
+                        onAuthError("Please enter both your email address and password.")
                         return@Button
                     }
+                    if (isRegisterMode && password != confirmPassword) {
+                        onAuthError("Passwords do not match. Please check and try again.")
+                        return@Button
+                    }
+
+                    isEmailSubmitting = true
                     scope.launch {
                         try {
-                            if (auth != null) {
-                                try {
-                                    if (isRegisterMode) {
-                                        auth.createUserWithEmailAndPassword(cleanEmail, password).await()
-                                    } else {
-                                        auth.signInWithEmailAndPassword(cleanEmail, password).await()
+                            val auth = if (firebaseAvailable) FirebaseSafety.safeAuth(context) else null
+                            if (isRegisterMode) {
+                                val localReg = localAuth.registerAccount(
+                                    fullName = fullName,
+                                    email = cleanEmail,
+                                    password = password
+                                )
+                                if (localReg.isFailure) {
+                                    onAuthError(localReg.exceptionOrNull()?.localizedMessage ?: "Registration failed.")
+                                    return@launch
+                                }
+                                if (auth != null && isInternetAvailable(context)) {
+                                    try {
+                                        val res = auth.createUserWithEmailAndPassword(cleanEmail, password).await()
+                                        res.user?.let { fbUser ->
+                                            runCatching {
+                                                fbUser.updateProfile(
+                                                    userProfileChangeRequest { displayName = fullName.trim() }
+                                                ).await()
+                                            }
+                                            localAuth.syncExternalAccount(
+                                                email = cleanEmail,
+                                                fullName = fullName.trim(),
+                                                passwordIfKnown = password,
+                                                preferredUid = fbUser.uid
+                                            )
+                                        }
+                                    } catch (collision: FirebaseAuthUserCollisionException) {
+                                        onAuthError("This email is already registered. Switch to Sign In and enter your password.")
+                                        return@launch
+                                    } catch (e: FirebaseAuthException) {
+                                        if (e.errorCode != "ERROR_OPERATION_NOT_ALLOWED") {
+                                            // Keep local account active even if network/firebase temporarily errors, unless invalid email
+                                            if (e.errorCode == "ERROR_INVALID_EMAIL" || e.errorCode == "ERROR_WEAK_PASSWORD") {
+                                                onAuthError(e.localizedMessage ?: "Invalid registration details.")
+                                                return@launch
+                                            }
+                                        }
+                                    } catch (_: Throwable) {
+                                        // Offline or disabled provider fallback continues with verified local account
                                     }
-                                } catch (_: Exception) {
-                                    // Fallback for disabled provider or offline mode so login always succeeds smoothly
+                                }
+                                onAuthSuccess(cleanEmail)
+                            } else {
+                                // Sign In Flow
+                                if (auth != null && isInternetAvailable(context)) {
+                                    try {
+                                        val res = auth.signInWithEmailAndPassword(cleanEmail, password).await()
+                                        val user = res.user
+                                        localAuth.syncExternalAccount(
+                                            email = cleanEmail,
+                                            fullName = user?.displayName,
+                                            passwordIfKnown = password,
+                                            preferredUid = user?.uid
+                                        )
+                                        onAuthSuccess(cleanEmail)
+                                        return@launch
+                                    } catch (e: FirebaseAuthInvalidUserException) {
+                                        val localRes = localAuth.verifyCredentials(cleanEmail, password)
+                                        if (localRes.isSuccess) {
+                                            onAuthSuccess(cleanEmail)
+                                        } else {
+                                            onAuthError(localRes.exceptionOrNull()?.localizedMessage ?: "No account found for $cleanEmail.")
+                                        }
+                                        return@launch
+                                    } catch (e: FirebaseAuthInvalidCredentialsException) {
+                                        val localRes = localAuth.verifyCredentials(cleanEmail, password)
+                                        if (localRes.isSuccess) {
+                                            onAuthSuccess(cleanEmail)
+                                        } else {
+                                            onAuthError("Incorrect email or password. Please check your credentials.")
+                                        }
+                                        return@launch
+                                    } catch (e: FirebaseAuthException) {
+                                        if (e.errorCode == "ERROR_OPERATION_NOT_ALLOWED") {
+                                            val localRes = localAuth.verifyCredentials(cleanEmail, password)
+                                            if (localRes.isSuccess) {
+                                                onAuthSuccess(cleanEmail)
+                                            } else {
+                                                onAuthError(localRes.exceptionOrNull()?.localizedMessage ?: "Incorrect email or password.")
+                                            }
+                                            return@launch
+                                        } else {
+                                            val localRes = localAuth.verifyCredentials(cleanEmail, password)
+                                            if (localRes.isSuccess) {
+                                                onAuthSuccess(cleanEmail)
+                                            } else {
+                                                onAuthError(e.localizedMessage ?: "Sign in failed.")
+                                            }
+                                            return@launch
+                                        }
+                                    } catch (_: FirebaseNetworkException) {
+                                        val localRes = localAuth.verifyCredentials(cleanEmail, password)
+                                        if (localRes.isSuccess) {
+                                            onAuthSuccess(cleanEmail)
+                                        } else {
+                                            onAuthError(localRes.exceptionOrNull()?.localizedMessage ?: "Network unavailable and credentials could not be verified.")
+                                        }
+                                        return@launch
+                                    } catch (_: Throwable) {
+                                        val localRes = localAuth.verifyCredentials(cleanEmail, password)
+                                        if (localRes.isSuccess) {
+                                            onAuthSuccess(cleanEmail)
+                                        } else {
+                                            onAuthError(localRes.exceptionOrNull()?.localizedMessage ?: "Incorrect email or password.")
+                                        }
+                                        return@launch
+                                    }
+                                } else {
+                                    val localRes = localAuth.verifyCredentials(cleanEmail, password)
+                                    if (localRes.isSuccess) {
+                                        onAuthSuccess(cleanEmail)
+                                    } else {
+                                        onAuthError(localRes.exceptionOrNull()?.localizedMessage ?: "Incorrect email or password.")
+                                    }
                                 }
                             }
-                            onAuthSuccess(cleanEmail)
-                        } catch (e: Exception) {
-                            onAuthSuccess(cleanEmail)
+                        } finally {
+                            isEmailSubmitting = false
                         }
                     }
                 },
-                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("email_auth_button")
+                enabled = !isEmailSubmitting,
+                modifier = Modifier.fillMaxWidth().height(50.dp).testTag("email_auth_button")
             ) {
-                Text(if (isRegisterMode) "Create Account & Start Learning" else "Sign In to LMS")
+                if (isEmailSubmitting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(if (isRegisterMode) "Creating Account..." else "Signing In...")
+                } else {
+                    Text(if (isRegisterMode) "Create Account & Start Learning" else "Sign In to LMS")
+                }
             }
 
             OutlinedButton(
@@ -370,10 +562,12 @@ private fun AuthSignInCard(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("Explore Academies & Courses")
             }
+
             if (!errorMessage.isNullOrBlank()) {
                 Surface(
                     color = MaterialTheme.colorScheme.error.copy(alpha = 0.12f),
-                    shape = MaterialTheme.shapes.small
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = errorMessage,

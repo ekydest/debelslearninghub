@@ -3,6 +3,8 @@ package com.example.ui.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.auth.LocalAuthManager
+import com.example.data.local.LocalLmsStore
 import com.example.data.local.PreferencesRepository
 import com.example.data.model.Academy
 import com.example.data.model.AuditLog
@@ -28,6 +30,7 @@ import com.example.data.remote.AcademyRepository
 import com.example.data.remote.AdminRepository
 import com.example.data.remote.BankPaymentConfig
 import com.example.data.seed.DefaultCatalog
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -43,11 +46,13 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 
 data class AcademyDashboardState(
     val isLoading: Boolean = true,
     val profile: UserProfile? = null,
     val role: UserRole = UserRole.STUDENT,
+    val isCloudSynced: Boolean = false,
     val academies: List<Academy> = DefaultCatalog.academies,
     val courses: List<Course> = DefaultCatalog.courses,
     val labs: List<PracticalLab> = DefaultCatalog.labs,
@@ -76,6 +81,7 @@ data class AcademyDashboardState(
 data class BankPaymentModalState(
     val isOpen: Boolean = false,
     val existingPaymentId: String? = null,
+    val allowCourseSelection: Boolean = false,
     val course: Course? = null,
     val enrollment: Enrollment? = null,
     val tier: CertificateTier = CertificateTier.STANDARD,
@@ -88,10 +94,15 @@ data class BankPaymentModalState(
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AcademyViewModel(
-    private val academyRepo: AcademyRepository,
-    private val adminRepo: AdminRepository,
+    private val academyRepo: AcademyRepository?,
+    private val adminRepo: AdminRepository?,
     private val prefsRepo: PreferencesRepository,
-    val currentUserId: String
+    private val localStore: LocalLmsStore,
+    private val localAuth: LocalAuthManager,
+    val currentUserId: String,
+    val currentUserEmail: String,
+    private val currentUserDisplayName: String?,
+    private val firebaseAuth: FirebaseAuth?
 ) : ViewModel() {
 
     private val _bannerMessage = MutableStateFlow<String?>(null)
@@ -105,16 +116,28 @@ class AcademyViewModel(
     private val _bankPaymentModal = MutableStateFlow(BankPaymentModalState())
     val bankPaymentModal: StateFlow<BankPaymentModalState> = _bankPaymentModal.asStateFlow()
 
+    private fun hasFirebaseSession(): Boolean =
+        academyRepo != null && adminRepo != null && firebaseAuth?.currentUser != null
+
     init {
+        localStore.ensureUserBootstrapped(currentUserId, currentUserEmail, currentUserDisplayName)
         viewModelScope.launch {
-            val result = academyRepo.ensureUserBootstrapped()
-            result.onSuccess { profile ->
-                val role = UserRole.fromRaw(profile.role)
-                if (role == UserRole.ADMIN || role == UserRole.SUPER_ADMIN) {
-                    adminRepo.seedCatalogIfAdmin()
+            val repo = academyRepo
+            val adm = adminRepo
+            if (repo != null && adm != null && firebaseAuth?.currentUser != null) {
+                val result = repo.ensureUserBootstrapped()
+                result.onSuccess { profile ->
+                    val role = if (localAuth.isSuperAdminEmail(currentUserEmail)) {
+                        UserRole.SUPER_ADMIN
+                    } else {
+                        UserRole.fromRaw(profile.role)
+                    }
+                    if ((role == UserRole.ADMIN || role == UserRole.SUPER_ADMIN) && firebaseAuth.currentUser?.isEmailVerified == true) {
+                        adm.seedCatalogIfAdmin()
+                    }
+                }.onFailure { err ->
+                    Log.w("AcademyVM", "Cloud bootstrap fallback to local store: ${err.localizedMessage}")
                 }
-            }.onFailure { err ->
-                _errorMessage.value = err.localizedMessage ?: "Failed to initialize account"
             }
         }
     }
@@ -129,87 +152,168 @@ class AcademyViewModel(
         emit(fallback)
     }
 
-    private val profileFlow = academyRepo.observeUserProfile(currentUserId).safeCatch(null, "profile")
-    private val roleFlow = profileFlow.map { profile ->
-        val email = profile?.email
-        if (email.equals("debelstutorials@gmail.com", ignoreCase = true) || email.equals("destinyabels@gmail.com", ignoreCase = true) || currentUserId.contains("debelstutorials", ignoreCase = true)) {
+    private val localProfileFlow = localStore.observeProfile(currentUserId)
+    private val cloudProfileFlow = if (hasFirebaseSession()) {
+        academyRepo?.observeUserProfile(currentUserId)?.safeCatch(null, "profile") ?: flowOf(null)
+    } else {
+        flowOf(null)
+    }
+
+    private val profileFlow: Flow<UserProfile?> = combine(localProfileFlow, cloudProfileFlow) { local, cloud ->
+        val chosen = cloud ?: local
+        val resolvedEmail = chosen?.email?.takeIf { it.isNotBlank() } ?: currentUserEmail
+        val effectiveRole = if (localAuth.isSuperAdminEmail(resolvedEmail)) {
+            UserRole.SUPER_ADMIN.name
+        } else {
+            chosen?.role ?: local?.role ?: UserRole.STUDENT.name
+        }
+        chosen?.copy(
+            email = resolvedEmail,
+            role = effectiveRole
+        ) ?: UserProfile(
+            id = currentUserId,
+            userId = currentUserId,
+            fullName = currentUserDisplayName?.takeIf { it.isNotBlank() } ?: LocalAuthManager.defaultDisplayName(resolvedEmail),
+            email = resolvedEmail,
+            role = effectiveRole
+        )
+    }
+
+    private val roleFlow: Flow<UserRole> = profileFlow.map { profile ->
+        val email = profile?.email?.takeIf { it.isNotBlank() } ?: currentUserEmail
+        if (localAuth.isSuperAdminEmail(email) || localAuth.isSuperAdminEmail(currentUserEmail)) {
             UserRole.SUPER_ADMIN
         } else {
             UserRole.fromRaw(profile?.role)
         }
     }
 
-    private val catalogFlow = combine(
-        academyRepo.observePublishedAcademies().safeCatch(emptyList(), "academies"),
-        academyRepo.observePublishedCourses().safeCatch(emptyList(), "courses"),
-        academyRepo.observePublishedLabs().safeCatch(emptyList(), "labs"),
-        academyRepo.observePublishedExams().safeCatch(emptyList(), "exams"),
-        academyRepo.observePublishedPricing().safeCatch(emptyList(), "pricing"),
-        academyRepo.observePublishedCms().safeCatch(emptyList(), "cms")
+    private val catalogFlow: Flow<CatalogBundle> = combine(
+        academyRepo?.takeIf { hasFirebaseSession() }?.observePublishedAcademies()?.safeCatch(emptyList(), "academies") ?: flowOf(emptyList<Academy>()),
+        academyRepo?.takeIf { hasFirebaseSession() }?.observePublishedCourses()?.safeCatch(emptyList(), "courses") ?: flowOf(emptyList<Course>()),
+        academyRepo?.takeIf { hasFirebaseSession() }?.observePublishedLabs()?.safeCatch(emptyList(), "labs") ?: flowOf(emptyList<PracticalLab>()),
+        academyRepo?.takeIf { hasFirebaseSession() }?.observePublishedExams()?.safeCatch(emptyList(), "exams") ?: flowOf(emptyList<Examination>()),
+        academyRepo?.takeIf { hasFirebaseSession() }?.observePublishedPricing()?.safeCatch(emptyList(), "pricing") ?: flowOf(emptyList<PricingPlan>()),
+        academyRepo?.takeIf { hasFirebaseSession() }?.observePublishedCms()?.safeCatch(emptyList(), "cms") ?: flowOf(emptyList<CmsContent>()),
+        localStore.observeCustomAcademies(),
+        localStore.observeCustomCourses(),
+        localStore.observePricingOverrides(),
+        localStore.observeCustomCms()
     ) { arr ->
         @Suppress("UNCHECKED_CAST")
-        val academies = (arr[0] as List<Academy>).ifEmpty { DefaultCatalog.academies }.sortedBy { it.sortOrder }
+        val cloudAcads = arr[0] as List<Academy>
         @Suppress("UNCHECKED_CAST")
-        val courses = (arr[1] as List<Course>).ifEmpty { DefaultCatalog.courses }
+        val cloudCourses = arr[1] as List<Course>
         @Suppress("UNCHECKED_CAST")
-        val labs = (arr[2] as List<PracticalLab>).ifEmpty { DefaultCatalog.labs }
+        val cloudLabs = arr[2] as List<PracticalLab>
         @Suppress("UNCHECKED_CAST")
-        val exams = (arr[3] as List<Examination>).ifEmpty { DefaultCatalog.examinations }
+        val cloudExams = arr[3] as List<Examination>
         @Suppress("UNCHECKED_CAST")
-        val pricing = (arr[4] as List<PricingPlan>).ifEmpty { DefaultCatalog.pricingPlans }
+        val cloudPricing = arr[4] as List<PricingPlan>
         @Suppress("UNCHECKED_CAST")
-        val cms = (arr[5] as List<CmsContent>).ifEmpty { DefaultCatalog.cmsContent }.sortedBy { it.sortOrder }
+        val cloudCms = arr[5] as List<CmsContent>
+        @Suppress("UNCHECKED_CAST")
+        val customAcads = arr[6] as List<Academy>
+        @Suppress("UNCHECKED_CAST")
+        val customCourses = arr[7] as List<Course>
+        @Suppress("UNCHECKED_CAST")
+        val pricingOverrides = arr[8] as Map<String, Long>
+        @Suppress("UNCHECKED_CAST")
+        val customCms = arr[9] as List<CmsContent>
+
+        val academies = (cloudAcads.ifEmpty { DefaultCatalog.academies } + customAcads)
+            .distinctBy { it.id }
+            .sortedBy { it.sortOrder }
+        val courses = (cloudCourses.ifEmpty { DefaultCatalog.courses } + customCourses)
+            .distinctBy { it.id }
+        val labs = cloudLabs.ifEmpty { DefaultCatalog.labs }
+        val exams = cloudExams.ifEmpty { DefaultCatalog.examinations }
+        val pricing = cloudPricing.ifEmpty { DefaultCatalog.pricingPlans }.map { plan ->
+            val override = pricingOverrides[plan.tier]
+            if (override != null) plan.copy(priceNgn = override) else plan
+        }
+        val cms = (customCms + cloudCms.ifEmpty { DefaultCatalog.cmsContent })
+            .distinctBy { it.id }
+            .sortedBy { it.sortOrder }
+
         CatalogBundle(academies, courses, labs, exams, pricing, cms)
     }
 
-    private val studentDataFlow = combine(
-        academyRepo.observeEnrollments(currentUserId).safeCatch(emptyList(), "enrollments"),
-        academyRepo.observeLessonProgress(currentUserId).safeCatch(emptyList(), "progress"),
-        academyRepo.observeNotifications(currentUserId).safeCatch(emptyList(), "notifications"),
-        academyRepo.observeUserLabSubmissions(currentUserId).safeCatch(emptyList(), "labSubs"),
-        academyRepo.observeUserExamAttempts(currentUserId).safeCatch(emptyList(), "examAttempts"),
-        academyRepo.observeUserPayments(currentUserId).safeCatch(emptyList(), "payments"),
-        academyRepo.observeUserCertificates(currentUserId).safeCatch(emptyList(), "certs")
+    private fun <T> mergeByKey(cloud: List<T>, local: List<T>, key: (T) -> String): List<T> =
+        if (!hasFirebaseSession() || cloud.isEmpty()) local else (cloud + local).distinctBy(key)
+
+    private val studentDataFlow: Flow<StudentBundle> = combine(
+        academyRepo?.takeIf { hasFirebaseSession() }?.observeEnrollments(currentUserId)?.safeCatch(emptyList(), "enrollments") ?: flowOf(emptyList<Enrollment>()),
+        academyRepo?.takeIf { hasFirebaseSession() }?.observeLessonProgress(currentUserId)?.safeCatch(emptyList(), "progress") ?: flowOf(emptyList<LessonProgress>()),
+        academyRepo?.takeIf { hasFirebaseSession() }?.observeNotifications(currentUserId)?.safeCatch(emptyList(), "notifications") ?: flowOf(emptyList<NotificationItem>()),
+        academyRepo?.takeIf { hasFirebaseSession() }?.observeUserLabSubmissions(currentUserId)?.safeCatch(emptyList(), "labSubs") ?: flowOf(emptyList<LabSubmission>()),
+        academyRepo?.takeIf { hasFirebaseSession() }?.observeUserExamAttempts(currentUserId)?.safeCatch(emptyList(), "examAttempts") ?: flowOf(emptyList<ExamAttempt>()),
+        academyRepo?.takeIf { hasFirebaseSession() }?.observeUserPayments(currentUserId)?.safeCatch(emptyList(), "payments") ?: flowOf(emptyList<PaymentRecord>()),
+        academyRepo?.takeIf { hasFirebaseSession() }?.observeUserCertificates(currentUserId)?.safeCatch(emptyList(), "certs") ?: flowOf(emptyList<CertificateRecord>()),
+        localStore.observeEnrollments(currentUserId),
+        localStore.observeLessonProgress(currentUserId),
+        localStore.observeNotifications(currentUserId),
+        localStore.observeUserLabSubmissions(currentUserId),
+        localStore.observeUserExamAttempts(currentUserId),
+        localStore.observeUserPayments(currentUserId),
+        localStore.observeUserCertificates(currentUserId)
     ) { arr ->
         @Suppress("UNCHECKED_CAST")
-        StudentBundle(
-            enrollments = arr[0] as List<Enrollment>,
-            progress = arr[1] as List<LessonProgress>,
-            notifications = arr[2] as List<NotificationItem>,
-            labSubs = arr[3] as List<LabSubmission>,
-            examAttempts = arr[4] as List<ExamAttempt>,
-            payments = arr[5] as List<PaymentRecord>,
-            certificates = arr[6] as List<CertificateRecord>
-        )
+        val enr = mergeByKey(arr[0] as List<Enrollment>, arr[7] as List<Enrollment>) { it.courseId }
+        @Suppress("UNCHECKED_CAST")
+        val prog = mergeByKey(arr[1] as List<LessonProgress>, arr[8] as List<LessonProgress>) { "${it.courseId}_${it.lessonId}" }
+        @Suppress("UNCHECKED_CAST")
+        val notifs = mergeByKey(arr[2] as List<NotificationItem>, arr[9] as List<NotificationItem>) { it.id.ifBlank { it.title } }
+        @Suppress("UNCHECKED_CAST")
+        val labs = mergeByKey(arr[3] as List<LabSubmission>, arr[10] as List<LabSubmission>) { it.labId }
+        @Suppress("UNCHECKED_CAST")
+        val exams = mergeByKey(arr[4] as List<ExamAttempt>, arr[11] as List<ExamAttempt>) { it.id.ifBlank { "${it.examId}_${it.attemptNumber}" } }
+        @Suppress("UNCHECKED_CAST")
+        val pays = mergeByKey(arr[5] as List<PaymentRecord>, arr[12] as List<PaymentRecord>) { it.reference }
+        @Suppress("UNCHECKED_CAST")
+        val certs = mergeByKey(arr[6] as List<CertificateRecord>, arr[13] as List<CertificateRecord>) { it.certificateNumber }
+        StudentBundle(enr, prog, notifs, labs, exams, pays, certs)
     }
 
     private val adminBundleFlow: Flow<AdminBundle> = roleFlow.flatMapLatest { role ->
         when (role) {
             UserRole.ADMIN, UserRole.SUPER_ADMIN -> combine(
-                adminRepo.observeAllUsers().safeCatch(emptyList(), "allUsers"),
-                adminRepo.observeAllPayments().safeCatch(emptyList(), "allPayments"),
-                adminRepo.observeAllCertificates().safeCatch(emptyList(), "allCerts"),
-                adminRepo.observeAllLabSubmissions().safeCatch(emptyList(), "allLabs"),
-                adminRepo.observeAllExamAttempts().safeCatch(emptyList(), "allExams"),
-                adminRepo.observeAllContactMessages().safeCatch(emptyList(), "allMsgs"),
-                adminRepo.observeAuditLogs().safeCatch(emptyList(), "auditLogs")
+                adminRepo?.takeIf { hasFirebaseSession() }?.observeAllUsers()?.safeCatch(emptyList(), "allUsers") ?: flowOf(emptyList<UserProfile>()),
+                adminRepo?.takeIf { hasFirebaseSession() }?.observeAllPayments()?.safeCatch(emptyList(), "allPayments") ?: flowOf(emptyList<PaymentRecord>()),
+                adminRepo?.takeIf { hasFirebaseSession() }?.observeAllCertificates()?.safeCatch(emptyList(), "allCerts") ?: flowOf(emptyList<CertificateRecord>()),
+                adminRepo?.takeIf { hasFirebaseSession() }?.observeAllLabSubmissions()?.safeCatch(emptyList(), "allLabs") ?: flowOf(emptyList<LabSubmission>()),
+                adminRepo?.takeIf { hasFirebaseSession() }?.observeAllExamAttempts()?.safeCatch(emptyList(), "allExams") ?: flowOf(emptyList<ExamAttempt>()),
+                adminRepo?.takeIf { hasFirebaseSession() }?.observeAllContactMessages()?.safeCatch(emptyList(), "allMsgs") ?: flowOf(emptyList<ContactMessage>()),
+                adminRepo?.takeIf { hasFirebaseSession() }?.observeAuditLogs()?.safeCatch(emptyList(), "auditLogs") ?: flowOf(emptyList<AuditLog>()),
+                localStore.observeAllUsers(),
+                localStore.observeAllPayments(),
+                localStore.observeAllCertificates(),
+                localStore.observeAllLabSubmissions(),
+                localStore.observeAllExamAttempts(),
+                localStore.observeAllMessages(),
+                localStore.observeAuditLogs()
             ) { arr ->
                 @Suppress("UNCHECKED_CAST")
                 AdminBundle(
-                    users = arr[0] as List<UserProfile>,
-                    payments = arr[1] as List<PaymentRecord>,
-                    certificates = arr[2] as List<CertificateRecord>,
-                    labSubs = arr[3] as List<LabSubmission>,
-                    examAttempts = arr[4] as List<ExamAttempt>,
-                    messages = arr[5] as List<ContactMessage>,
-                    auditLogs = arr[6] as List<AuditLog>
+                    users = mergeByKey(arr[0] as List<UserProfile>, arr[7] as List<UserProfile>) { it.userId.ifBlank { it.email } },
+                    payments = mergeByKey(arr[1] as List<PaymentRecord>, arr[8] as List<PaymentRecord>) { it.reference },
+                    certificates = mergeByKey(arr[2] as List<CertificateRecord>, arr[9] as List<CertificateRecord>) { it.certificateNumber },
+                    labSubs = mergeByKey(arr[3] as List<LabSubmission>, arr[10] as List<LabSubmission>) { it.id.ifBlank { "${it.userId}_${it.labId}" } },
+                    examAttempts = mergeByKey(arr[4] as List<ExamAttempt>, arr[11] as List<ExamAttempt>) { it.id.ifBlank { "${it.userId}_${it.examId}_${it.attemptNumber}" } },
+                    messages = mergeByKey(arr[5] as List<ContactMessage>, arr[12] as List<ContactMessage>) { it.id.ifBlank { it.subject } },
+                    auditLogs = mergeByKey(arr[6] as List<AuditLog>, arr[13] as List<AuditLog>) { it.id.ifBlank { "${it.action}_${it.targetId}" } }
                 )
             }
             UserRole.INSTRUCTOR -> combine(
-                adminRepo.observeInstructorLabSubmissions(currentUserId).safeCatch(emptyList(), "instLabs"),
-                adminRepo.observeInstructorExamAttempts(currentUserId).safeCatch(emptyList(), "instExams")
-            ) { labSubs, attempts ->
-                AdminBundle(labSubs = labSubs, examAttempts = attempts)
+                adminRepo?.takeIf { hasFirebaseSession() }?.observeInstructorLabSubmissions(currentUserId)?.safeCatch(emptyList(), "instLabs") ?: flowOf(emptyList<LabSubmission>()),
+                adminRepo?.takeIf { hasFirebaseSession() }?.observeInstructorExamAttempts(currentUserId)?.safeCatch(emptyList(), "instExams") ?: flowOf(emptyList<ExamAttempt>()),
+                localStore.observeAllLabSubmissions(),
+                localStore.observeAllExamAttempts()
+            ) { cLabs, cExams, lLabs, lExams ->
+                AdminBundle(
+                    labSubs = mergeByKey(cLabs, lLabs) { it.id },
+                    examAttempts = mergeByKey(cExams, lExams) { it.id }
+                )
             }
             UserRole.STUDENT -> flowOf(AdminBundle())
         }
@@ -217,6 +321,7 @@ class AcademyViewModel(
 
     val uiState: StateFlow<AcademyDashboardState> = combine(
         profileFlow,
+        roleFlow,
         catalogFlow,
         studentDataFlow,
         adminBundleFlow,
@@ -225,17 +330,19 @@ class AcademyViewModel(
         _errorMessage
     ) { arr ->
         val profile = arr[0] as UserProfile?
-        val catalog = arr[1] as CatalogBundle
-        val student = arr[2] as StudentBundle
-        val admin = arr[3] as AdminBundle
-        val darkMode = arr[4] as Boolean
-        val banner = arr[5] as String?
-        val err = arr[6] as String?
+        val role = arr[1] as UserRole
+        val catalog = arr[2] as CatalogBundle
+        val student = arr[3] as StudentBundle
+        val admin = arr[4] as AdminBundle
+        val darkMode = arr[5] as Boolean
+        val banner = arr[6] as String?
+        val err = arr[7] as String?
 
         AcademyDashboardState(
             isLoading = false,
             profile = profile,
-            role = UserRole.fromRaw(profile?.role),
+            role = role,
+            isCloudSynced = hasFirebaseSession(),
             academies = catalog.academies,
             courses = catalog.courses,
             labs = catalog.labs,
@@ -263,18 +370,23 @@ class AcademyViewModel(
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000L),
-        initialValue = AcademyDashboardState()
+        initialValue = AcademyDashboardState(
+            role = if (localAuth.isSuperAdminEmail(currentUserEmail)) UserRole.SUPER_ADMIN else UserRole.STUDENT,
+            isCloudSynced = hasFirebaseSession()
+        )
     )
 
     fun observeLessonsForCourse(courseId: String): Flow<List<CourseLesson>> =
-        academyRepo.observeCourseLessons(courseId)
-            .map { it.ifEmpty { DefaultCatalog.lessonsByCourse[courseId].orEmpty() } }
-            .safeCatch(DefaultCatalog.lessonsByCourse[courseId].orEmpty(), "lessons_$courseId")
+        academyRepo?.takeIf { hasFirebaseSession() }?.observeCourseLessons(courseId)
+            ?.map { it.ifEmpty { DefaultCatalog.lessonsByCourse[courseId].orEmpty() } }
+            ?.safeCatch(DefaultCatalog.lessonsByCourse[courseId].orEmpty(), "lessons_$courseId")
+            ?: flowOf(DefaultCatalog.lessonsByCourse[courseId].orEmpty())
 
     fun observeQuestionsForExam(examId: String): Flow<List<ExamQuestion>> =
-        academyRepo.observeExamQuestions(examId)
-            .map { it.ifEmpty { DefaultCatalog.questionsByExam[examId].orEmpty() } }
-            .safeCatch(DefaultCatalog.questionsByExam[examId].orEmpty(), "questions_$examId")
+        academyRepo?.takeIf { hasFirebaseSession() }?.observeExamQuestions(examId)
+            ?.map { it.ifEmpty { DefaultCatalog.questionsByExam[examId].orEmpty() } }
+            ?.safeCatch(DefaultCatalog.questionsByExam[examId].orEmpty(), "questions_$examId")
+            ?: flowOf(DefaultCatalog.questionsByExam[examId].orEmpty())
 
     fun toggleDarkMode(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setDarkMode(enabled) }
@@ -298,37 +410,43 @@ class AcademyViewModel(
             return
         }
         viewModelScope.launch {
-            academyRepo.updateProfile(fullName, phone, country, bio, photoUrl, emailNotifications)
-                .onSuccess { _bannerMessage.value = "Profile updated successfully." }
-                .onFailure { _errorMessage.value = it.localizedMessage ?: "Failed to update profile." }
+            localStore.updateProfile(currentUserId, currentUserEmail, fullName, phone, country, bio, photoUrl, emailNotifications)
+            if (hasFirebaseSession()) {
+                academyRepo?.updateProfile(fullName, phone, country, bio, photoUrl, emailNotifications)
+            }
+            _bannerMessage.value = "Profile updated successfully."
         }
     }
 
     fun enrollInCourse(course: Course, totalLessons: Int) {
         viewModelScope.launch {
-            academyRepo.enrollInCourse(course, totalLessons)
-                .onSuccess { _bannerMessage.value = "Enrolled in ${course.title}!" }
-                .onFailure { _errorMessage.value = it.localizedMessage ?: "Enrollment failed." }
+            val resolvedCount = DefaultCatalog.lessonsByCourse[course.id]?.size ?: totalLessons.coerceAtLeast(1)
+            localStore.enrollInCourse(currentUserId, course, resolvedCount)
+            if (hasFirebaseSession()) {
+                academyRepo?.enrollInCourse(course, resolvedCount)
+            }
+            _bannerMessage.value = "Enrolled in ${course.title}!"
         }
     }
 
     fun completeLesson(course: Course, lessonId: String, allLessonIds: List<String>, enrollment: Enrollment?) {
         viewModelScope.launch {
-            if (enrollment == null) {
-                academyRepo.enrollInCourse(course, allLessonIds.size)
+            localStore.enrollInCourse(currentUserId, course, allLessonIds.size)
+            localStore.markLessonCompleted(currentUserId, course, lessonId, allLessonIds)
+            if (hasFirebaseSession()) {
+                if (enrollment == null) {
+                    academyRepo?.enrollInCourse(course, allLessonIds.size)
+                }
+                academyRepo?.markLessonCompleted(
+                    course = course,
+                    lessonId = lessonId,
+                    allLessonIds = allLessonIds,
+                    completedLabIds = enrollment?.completedLabIds.orEmpty(),
+                    examPassed = enrollment?.examPassed ?: false,
+                    bestExamScore = enrollment?.bestExamScore ?: 0L
+                )
             }
-            academyRepo.markLessonCompleted(
-                course = course,
-                lessonId = lessonId,
-                allLessonIds = allLessonIds,
-                completedLabIds = enrollment?.completedLabIds.orEmpty(),
-                examPassed = enrollment?.examPassed ?: false,
-                bestExamScore = enrollment?.bestExamScore ?: 0L
-            ).onSuccess {
-                _bannerMessage.value = "Lesson marked completed (+20 XP)!"
-            }.onFailure {
-                _errorMessage.value = it.localizedMessage ?: "Could not save lesson progress."
-            }
+            _bannerMessage.value = "Lesson marked completed (+20 XP)!"
         }
     }
 
@@ -337,22 +455,30 @@ class AcademyViewModel(
             _errorMessage.value = "Please enter your solution before submitting."
             return
         }
-        val studentName = uiState.value.profile?.fullName ?: "Debels Scholar"
+        val studentName = uiState.value.profile?.fullName?.ifBlank { null } ?: LocalAuthManager.defaultDisplayName(currentUserEmail)
         val keywords = lab.expectedKeywords
         val matched = if (keywords.isEmpty()) 1 else keywords.count { kw ->
             submissionText.contains(kw, ignoreCase = true)
         }
         val autoScore = if (keywords.isEmpty()) 100L else ((matched * 100L) / keywords.size).coerceIn(20L, 100L)
         viewModelScope.launch {
-            academyRepo.submitPracticalLab(lab, studentName, submissionText, autoScore, enrollment)
-                .onSuccess {
-                    _bannerMessage.value = if (autoScore >= 60L) {
-                        "Lab passed automated sandbox check ($autoScore/100)!"
-                    } else {
-                        "Lab submitted ($autoScore/100). Include key requirements for passing credit."
-                    }
-                }
-                .onFailure { _errorMessage.value = it.localizedMessage ?: "Lab submission failed." }
+            localStore.submitPracticalLab(
+                userId = currentUserId,
+                labId = lab.id,
+                courseId = lab.courseId,
+                instructorId = lab.instructorId,
+                studentName = studentName,
+                submissionText = submissionText,
+                autoScore = autoScore
+            )
+            if (hasFirebaseSession()) {
+                academyRepo?.submitPracticalLab(lab, studentName, submissionText, autoScore, enrollment)
+            }
+            _bannerMessage.value = if (autoScore >= 60L) {
+                "Lab passed automated sandbox check ($autoScore/100)!"
+            } else {
+                "Lab submitted ($autoScore/100). Include key requirements for passing credit."
+            }
         }
     }
 
@@ -364,7 +490,7 @@ class AcademyViewModel(
         existingAttempts: List<ExamAttempt>,
         enrollment: Enrollment?
     ) {
-        val studentName = uiState.value.profile?.fullName ?: "Debels Scholar"
+        val studentName = uiState.value.profile?.fullName?.ifBlank { null } ?: LocalAuthManager.defaultDisplayName(currentUserEmail)
         val attemptNum = (existingAttempts.size + 1).toLong()
         if (attemptNum > exam.maxAttempts) {
             _errorMessage.value = "Maximum exam attempts (${exam.maxAttempts}) reached."
@@ -382,7 +508,7 @@ class AcademyViewModel(
                 hasShort = true
                 val ans = shortAnswers[q.id].orEmpty().trim()
                 summaryBuilder.append("${q.prompt.take(50)}: $ans\n")
-                val expectedWords = q.correctAnswerText.split(" ").filter { it.length >= 3 }
+                val expectedWords = q.correctAnswerText.split(" ").filter { it.length >= 2 }
                 if (expectedWords.isNotEmpty() && expectedWords.any { ans.contains(it, ignoreCase = true) }) {
                     earnedPoints += q.points
                 }
@@ -397,7 +523,13 @@ class AcademyViewModel(
         val passed = pct >= exam.passMarkPercent
 
         viewModelScope.launch {
-            academyRepo.recordExamAttempt(
+            val targetCourse = uiState.value.courses.firstOrNull { it.id == exam.courseId }
+            if (targetCourse != null) {
+                val lessonCount = DefaultCatalog.lessonsByCourse[targetCourse.id]?.size ?: targetCourse.lessonCount.toInt()
+                localStore.enrollInCourse(currentUserId, targetCourse, lessonCount)
+            }
+            localStore.recordExamAttempt(
+                userId = currentUserId,
                 exam = exam,
                 studentName = studentName,
                 attemptNumber = attemptNum,
@@ -405,23 +537,68 @@ class AcademyViewModel(
                 finalScorePercent = pct,
                 passed = passed,
                 hasShortAnswers = hasShort,
-                shortAnswersSummary = summaryBuilder.toString(),
-                enrollment = enrollment
-            ).onSuccess {
-                _bannerMessage.value = if (passed) {
-                    "Congratulations! You passed ${exam.title} with $pct%."
-                } else {
-                    "Exam scored $pct% (Pass mark: ${exam.passMarkPercent}%). Review and retry."
-                }
-            }.onFailure {
-                _errorMessage.value = it.localizedMessage ?: "Failed to record exam attempt."
+                shortAnswersSummary = summaryBuilder.toString()
+            )
+            if (hasFirebaseSession()) {
+                academyRepo?.recordExamAttempt(
+                    exam = exam,
+                    studentName = studentName,
+                    attemptNumber = attemptNum,
+                    objectiveScorePercent = pct,
+                    finalScorePercent = pct,
+                    passed = passed,
+                    hasShortAnswers = hasShort,
+                    shortAnswersSummary = summaryBuilder.toString(),
+                    enrollment = enrollment
+                )
+            }
+            _bannerMessage.value = if (passed) {
+                "Congratulations! You passed ${exam.title} with $pct%."
+            } else {
+                "Exam scored $pct% (Pass mark: ${exam.passMarkPercent}%). Review materials and retry."
             }
         }
     }
 
+    fun openGeneralPaymentModal(preselectedCourse: Course? = null) {
+        val defaultCourse = preselectedCourse
+            ?: uiState.value.courses.firstOrNull { c -> uiState.value.enrollments.any { it.courseId == c.id } }
+            ?: uiState.value.courses.firstOrNull()
+            ?: DefaultCatalog.courses.first()
+        val enrollment = uiState.value.enrollments.firstOrNull { it.courseId == defaultCourse.id }
+        val tier = CertificateTier.fromRaw(defaultCourse.certificateTier)
+        val configuredPlan = uiState.value.pricingPlans.firstOrNull { it.tier == tier.name }
+        val amount = configuredPlan?.priceNgn ?: tier.defaultPriceNgn
+        val reference = BankPaymentConfig.generateTransferReference()
+        _bankPaymentModal.value = BankPaymentModalState(
+            isOpen = true,
+            allowCourseSelection = true,
+            course = defaultCourse,
+            enrollment = enrollment,
+            tier = tier,
+            amountNgn = amount,
+            reference = reference,
+            channel = BankPaymentConfig.CHANNEL_BANK_TRANSFER,
+            statusNote = "Transfer or deposit ${BankPaymentConfig.formatNgn(amount)} to Moniepoint MFB (${BankPaymentConfig.ACCOUNT_NUMBER}) and upload your payment receipt below."
+        )
+    }
+
+    fun selectModalCourseAndTier(course: Course, tier: CertificateTier) {
+        val configuredPlan = uiState.value.pricingPlans.firstOrNull { it.tier == tier.name }
+        val amount = configuredPlan?.priceNgn ?: tier.defaultPriceNgn
+        val enrollment = uiState.value.enrollments.firstOrNull { it.courseId == course.id }
+        _bankPaymentModal.value = _bankPaymentModal.value.copy(
+            course = course,
+            enrollment = enrollment,
+            tier = tier,
+            amountNgn = amount,
+            statusNote = "Transfer or deposit ${BankPaymentConfig.formatNgn(amount)} to Moniepoint MFB (${BankPaymentConfig.ACCOUNT_NUMBER}) and upload your payment receipt below."
+        )
+    }
+
     fun openCertificationCheckout(course: Course, enrollment: Enrollment) {
         if (enrollment.progressPercent < 100L || !enrollment.examPassed) {
-            _errorMessage.value = "Complete all lessons and pass the final exam before submitting certification payment."
+            _errorMessage.value = "Complete all lessons and pass the final exam before claiming your certificate. You can still upload payment receipts anytime in the Payments tab."
             return
         }
         val existingCert = uiState.value.certificates.firstOrNull { it.courseId == course.id }
@@ -439,6 +616,7 @@ class AcademyViewModel(
         _bankPaymentModal.value = BankPaymentModalState(
             isOpen = true,
             existingPaymentId = existingPending?.id?.ifBlank { "pay_${existingPending.reference}" },
+            allowCourseSelection = false,
             course = course,
             enrollment = enrollment,
             tier = tier,
@@ -460,6 +638,7 @@ class AcademyViewModel(
         _bankPaymentModal.value = BankPaymentModalState(
             isOpen = true,
             existingPaymentId = payment.id.ifBlank { "pay_${payment.reference}" },
+            allowCourseSelection = false,
             course = course,
             enrollment = enrollment,
             tier = CertificateTier.fromRaw(payment.tier),
@@ -483,14 +662,18 @@ class AcademyViewModel(
         receiptImageBase64: String
     ) {
         val modal = _bankPaymentModal.value
-        val course = modal.course ?: return
-        val profile = uiState.value.profile ?: return
+        val course = modal.course ?: uiState.value.courses.firstOrNull() ?: DefaultCatalog.courses.first()
+        val studentName = uiState.value.profile?.fullName?.ifBlank { null }
+            ?: currentUserDisplayName?.takeIf { it.isNotBlank() }
+            ?: LocalAuthManager.defaultDisplayName(currentUserEmail)
+        val studentEmail = uiState.value.profile?.email?.ifBlank { null } ?: currentUserEmail
+
         if (payerName.trim().length < 2) {
             _bankPaymentModal.value = modal.copy(statusNote = "Please enter the sender or depositor account name.")
             return
         }
         if (receiptImageBase64.isBlank()) {
-            _bankPaymentModal.value = modal.copy(statusNote = "Please upload an image of your bank transfer receipt or deposit slip.")
+            _bankPaymentModal.value = modal.copy(statusNote = "Please select or upload an image of your bank transfer receipt or deposit slip.")
             return
         }
 
@@ -498,7 +681,7 @@ class AcademyViewModel(
             _bankPaymentModal.value = modal.copy(isProcessing = true, statusNote = "Uploading payment receipt for verification...")
             val existingId = modal.existingPaymentId
             if (!existingId.isNullOrBlank()) {
-                academyRepo.resubmitPaymentReceipt(
+                localStore.resubmitPaymentReceipt(
                     paymentId = existingId,
                     channel = channel,
                     payerName = payerName,
@@ -506,16 +689,25 @@ class AcademyViewModel(
                     transferReference = transferReference,
                     receiptFileName = receiptFileName,
                     receiptImageBase64 = receiptImageBase64
-                ).onSuccess {
-                    _bankPaymentModal.value = BankPaymentModalState()
-                    _bannerMessage.value = "Updated receipt (${modal.reference}) uploaded! Awaiting Admin verification."
-                }.onFailure { err ->
-                    _bankPaymentModal.value = modal.copy(isProcessing = false, statusNote = err.localizedMessage ?: "Receipt update failed.")
+                )
+                if (hasFirebaseSession()) {
+                    academyRepo?.resubmitPaymentReceipt(
+                        paymentId = existingId,
+                        channel = channel,
+                        payerName = payerName,
+                        payerBank = payerBank,
+                        transferReference = transferReference,
+                        receiptFileName = receiptFileName,
+                        receiptImageBase64 = receiptImageBase64
+                    )
                 }
+                _bankPaymentModal.value = BankPaymentModalState()
+                _bannerMessage.value = "Updated receipt (${modal.reference}) uploaded! Awaiting Admin verification."
             } else {
-                academyRepo.submitBankPaymentWithReceipt(
-                    studentName = profile.fullName,
-                    studentEmail = profile.email,
+                localStore.submitBankPaymentWithReceipt(
+                    userId = currentUserId,
+                    studentName = studentName,
+                    studentEmail = studentEmail,
                     courseId = course.id,
                     courseTitle = course.title,
                     paymentType = "CERTIFICATION",
@@ -528,28 +720,66 @@ class AcademyViewModel(
                     transferReference = transferReference,
                     receiptFileName = receiptFileName,
                     receiptImageBase64 = receiptImageBase64
-                ).onSuccess {
-                    _bankPaymentModal.value = BankPaymentModalState()
-                    _bannerMessage.value = "Receipt uploaded! Awaiting Admin verification against Moniepoint MFB (${BankPaymentConfig.ACCOUNT_NUMBER})."
-                }.onFailure { err ->
-                    _bankPaymentModal.value = modal.copy(isProcessing = false, statusNote = err.localizedMessage ?: "Receipt upload failed.")
+                )
+                if (hasFirebaseSession()) {
+                    academyRepo?.submitBankPaymentWithReceipt(
+                        studentName = studentName,
+                        studentEmail = studentEmail,
+                        courseId = course.id,
+                        courseTitle = course.title,
+                        paymentType = "CERTIFICATION",
+                        tier = modal.tier.name,
+                        amountNgn = modal.amountNgn,
+                        reference = modal.reference,
+                        channel = channel,
+                        payerName = payerName,
+                        payerBank = payerBank,
+                        transferReference = transferReference,
+                        receiptFileName = receiptFileName,
+                        receiptImageBase64 = receiptImageBase64
+                    )
                 }
+                _bankPaymentModal.value = BankPaymentModalState()
+                _bannerMessage.value = "Receipt uploaded! Awaiting Admin verification against Moniepoint MFB (${BankPaymentConfig.ACCOUNT_NUMBER})."
             }
         }
     }
 
     fun issueCertificateFromVerifiedPayment(payment: PaymentRecord) {
         val course = uiState.value.courses.firstOrNull { it.id == payment.courseId } ?: return
-        val enrollment = uiState.value.enrollments.firstOrNull { it.courseId == payment.courseId } ?: return
-        val studentName = uiState.value.profile?.fullName ?: payment.studentName
+        val enrollment = uiState.value.enrollments.firstOrNull { it.courseId == payment.courseId }
+        if (enrollment == null) {
+            _errorMessage.value = "Complete all course lessons and pass the final exam before issuing your certificate."
+            return
+        }
+        val studentName = uiState.value.profile?.fullName?.ifBlank { null } ?: payment.studentName
         viewModelScope.launch {
-            academyRepo.issueCertificateAfterVerification(
-                studentName = studentName,
-                course = course,
-                enrollment = enrollment,
-                tier = payment.tier,
-                paymentReference = payment.reference
-            ).onSuccess { cert ->
+            val cloudRepo = academyRepo?.takeIf { hasFirebaseSession() }
+            val res = if (cloudRepo != null) {
+                val cloudRes = cloudRepo.issueCertificateAfterVerification(
+                    studentName = studentName,
+                    course = course,
+                    enrollment = enrollment,
+                    tier = payment.tier,
+                    paymentReference = payment.reference
+                )
+                if (cloudRes.isSuccess) cloudRes else localStore.issueCertificateAfterVerification(
+                    userId = currentUserId,
+                    studentName = studentName,
+                    course = course,
+                    tier = payment.tier,
+                    paymentReference = payment.reference
+                )
+            } else {
+                localStore.issueCertificateAfterVerification(
+                    userId = currentUserId,
+                    studentName = studentName,
+                    course = course,
+                    tier = payment.tier,
+                    paymentReference = payment.reference
+                )
+            }
+            res.onSuccess { cert ->
                 _bannerMessage.value = "Certificate ${cert.certificateNumber} issued!"
             }.onFailure { err ->
                 _errorMessage.value = err.localizedMessage ?: "Cannot issue certificate."
@@ -564,113 +794,189 @@ class AcademyViewModel(
         }
         viewModelScope.launch {
             _verifySearched.value = true
-            academyRepo.verifyCertificatePublic(query)
-                .onSuccess { found ->
-                    _verifiedCertResult.value = found
-                }
-                .onFailure {
-                    _errorMessage.value = it.localizedMessage ?: "Verification lookup failed."
-                }
+            val localMatch = localStore.verifyCertificate(query)
+            if (localMatch != null) {
+                _verifiedCertResult.value = localMatch
+                return@launch
+            }
+            val cloudRepo = academyRepo?.takeIf { hasFirebaseSession() }
+            if (cloudRepo != null) {
+                cloudRepo.verifyCertificatePublic(query)
+                    .onSuccess { found -> _verifiedCertResult.value = found }
+                    .onFailure { _verifiedCertResult.value = null }
+            } else {
+                _verifiedCertResult.value = null
+            }
         }
     }
 
     fun submitContactInquiry(subject: String, message: String) {
-        val profile = uiState.value.profile ?: return
+        val senderName = uiState.value.profile?.fullName?.ifBlank { null } ?: LocalAuthManager.defaultDisplayName(currentUserEmail)
+        val senderEmail = uiState.value.profile?.email?.ifBlank { null } ?: currentUserEmail
         if (subject.isBlank() || message.isBlank()) {
             _errorMessage.value = "Please enter both subject and message."
             return
         }
         viewModelScope.launch {
-            academyRepo.submitContactMessage(profile.fullName, profile.email, subject, message)
-                .onSuccess { _bannerMessage.value = "Message sent to Debels ICT Solutions support." }
-                .onFailure { _errorMessage.value = it.localizedMessage ?: "Failed to send inquiry." }
+            localStore.submitContactMessage(currentUserId, senderName, senderEmail, subject, message)
+            if (hasFirebaseSession()) {
+                academyRepo?.submitContactMessage(senderName, senderEmail, subject, message)
+            }
+            _bannerMessage.value = "Message sent to Debels ICT Solutions support."
         }
     }
 
     fun markNotificationRead(notificationId: String) {
-        viewModelScope.launch { academyRepo.markNotificationRead(notificationId) }
+        viewModelScope.launch {
+            localStore.markNotificationRead(currentUserId, notificationId)
+            if (hasFirebaseSession() && notificationId != "*") {
+                academyRepo?.markNotificationRead(notificationId)
+            }
+        }
     }
 
     // --- Admin & Instructor Actions ---
+    fun changeSuperAdminPassword(
+        currentPassword: String,
+        newPassword: String,
+        confirmPassword: String,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        if (newPassword.length < 6) {
+            onResult(false, "New password must be at least 6 characters long.")
+            return
+        }
+        if (newPassword != confirmPassword) {
+            onResult(false, "New password and confirmation do not match.")
+            return
+        }
+        val targetEmail = if (localAuth.isSuperAdminEmail(currentUserEmail)) {
+            currentUserEmail
+        } else {
+            LocalAuthManager.SUPER_ADMIN_EMAIL
+        }
+        viewModelScope.launch {
+            val localRes = localAuth.changePassword(targetEmail, currentPassword, newPassword)
+            if (localRes.isFailure) {
+                onResult(false, localRes.exceptionOrNull()?.localizedMessage ?: "Current password is incorrect.")
+                return@launch
+            }
+            val fbUser = firebaseAuth?.currentUser
+            if (fbUser != null) {
+                try {
+                    fbUser.updatePassword(newPassword).await()
+                } catch (e: Exception) {
+                    onResult(true, "Local admin password updated. Note: Firebase cloud password requires recent login (${e.localizedMessage ?: "re-auth needed"}). ")
+                    return@launch
+                }
+            }
+            _bannerMessage.value = "Super Admin password successfully updated!"
+            onResult(true, "Super Admin password successfully updated! Use your new password next time you sign in.")
+        }
+    }
+
     fun createAcademy(code: String, title: String, description: String, topicsCsv: String) {
         val topics = topicsCsv.split(",").map { it.trim() }.filter { it.isNotBlank() }
         viewModelScope.launch {
-            adminRepo.createAcademy(code, title, description, topics)
-                .onSuccess { _bannerMessage.value = "Academy '$title' created!" }
-                .onFailure { _errorMessage.value = it.localizedMessage ?: "Failed to create academy." }
+            localStore.createAcademy(currentUserEmail, code, title, description, topics)
+            if (hasFirebaseSession()) {
+                adminRepo?.createAcademy(code, title, description, topics)
+            }
+            _bannerMessage.value = "Academy '$title' created!"
         }
     }
 
     fun createCourse(academy: Academy, title: String, summary: String, level: String, hours: Long, priceNgn: Long, tier: String) {
         val name = uiState.value.profile?.fullName ?: "Debels Instructor"
         viewModelScope.launch {
-            adminRepo.createCourse(academy, title, summary, level, hours, priceNgn, tier, name)
-                .onSuccess { _bannerMessage.value = "Course '$title' published!" }
-                .onFailure { _errorMessage.value = it.localizedMessage ?: "Failed to create course." }
+            localStore.createCourse(currentUserEmail, currentUserId, academy, title, summary, level, hours, priceNgn, tier, name)
+            if (hasFirebaseSession()) {
+                adminRepo?.createCourse(academy, title, summary, level, hours, priceNgn, tier, name)
+            }
+            _bannerMessage.value = "Course '$title' published!"
         }
     }
 
     fun updateUserRoleAndStatus(target: UserProfile, newRole: String, newStatus: String) {
         viewModelScope.launch {
-            adminRepo.updateUserRoleAndStatus(target.userId, target.email, newRole, newStatus)
-                .onSuccess { _bannerMessage.value = "Updated ${target.fullName} ($newRole / $newStatus)." }
-                .onFailure { _errorMessage.value = it.localizedMessage ?: "Failed to update user." }
+            localStore.updateUserRoleAndStatus(currentUserEmail, target.userId, target.email, newRole, newStatus)
+            if (hasFirebaseSession()) {
+                adminRepo?.updateUserRoleAndStatus(target.userId, target.email, newRole, newStatus)
+            }
+            _bannerMessage.value = "Updated ${target.fullName} ($newRole / $newStatus)."
         }
     }
 
     fun updatePricingPlan(plan: PricingPlan, newPriceNgn: Long) {
         viewModelScope.launch {
-            adminRepo.updatePricingPlan(plan, newPriceNgn)
-                .onSuccess { _bannerMessage.value = "Updated ${plan.title} to ${BankPaymentConfig.formatNgn(newPriceNgn)}." }
-                .onFailure { _errorMessage.value = it.localizedMessage ?: "Failed to update pricing." }
+            localStore.updatePricingPlan(currentUserEmail, plan, newPriceNgn)
+            if (hasFirebaseSession()) {
+                adminRepo?.updatePricingPlan(plan, newPriceNgn)
+            }
+            _bannerMessage.value = "Updated ${plan.title} to ${BankPaymentConfig.formatNgn(newPriceNgn)}."
         }
     }
 
     fun updateCertificateStatus(certId: String, newStatus: String, reason: String) {
         viewModelScope.launch {
-            adminRepo.updateCertificateStatus(certId, newStatus, reason)
-                .onSuccess { _bannerMessage.value = "Certificate status updated to $newStatus." }
-                .onFailure { _errorMessage.value = it.localizedMessage ?: "Failed to update certificate." }
+            localStore.updateCertificateStatus(currentUserEmail, certId, newStatus, reason)
+            if (hasFirebaseSession()) {
+                adminRepo?.updateCertificateStatus(certId, newStatus, reason)
+            }
+            _bannerMessage.value = "Certificate status updated to $newStatus."
         }
     }
 
     fun adminReviewBankPayment(payment: PaymentRecord, newStatus: String, verified: Boolean, note: String) {
         viewModelScope.launch {
-            adminRepo.reviewBankPayment(payment, newStatus, verified, note)
-                .onSuccess { _bannerMessage.value = "Payment ${payment.reference} marked $newStatus." }
-                .onFailure { _errorMessage.value = it.localizedMessage ?: "Failed to update payment." }
+            localStore.reviewBankPayment(currentUserEmail, payment, newStatus, verified, note)
+            if (hasFirebaseSession()) {
+                adminRepo?.reviewBankPayment(payment, newStatus, verified, note)
+            }
+            _bannerMessage.value = "Payment ${payment.reference} marked $newStatus."
         }
     }
 
     fun upsertCms(docId: String?, type: String, slug: String, title: String, subtitle: String, body: String) {
         viewModelScope.launch {
-            adminRepo.upsertCmsContent(docId, type, slug, title, subtitle, body)
-                .onSuccess { _bannerMessage.value = "Website content published." }
-                .onFailure { _errorMessage.value = it.localizedMessage ?: "CMS save failed." }
+            localStore.upsertCms(currentUserEmail, docId, type, slug, title, subtitle, body)
+            if (hasFirebaseSession()) {
+                adminRepo?.upsertCmsContent(docId, type, slug, title, subtitle, body)
+            }
+            _bannerMessage.value = "Website content published."
         }
     }
 
     fun gradeLabSubmission(submissionId: String, score: Long, feedback: String) {
         viewModelScope.launch {
-            adminRepo.gradeLabSubmission(submissionId, score, feedback)
-                .onSuccess { _bannerMessage.value = "Lab graded ($score/100)." }
-                .onFailure { _errorMessage.value = it.localizedMessage ?: "Grading failed." }
+            localStore.gradeLabSubmission(submissionId, score, feedback)
+            if (hasFirebaseSession()) {
+                adminRepo?.gradeLabSubmission(submissionId, score, feedback)
+            }
+            _bannerMessage.value = "Lab graded ($score/100)."
         }
     }
 
     fun gradeExamAttempt(attemptId: String, score: Long, feedback: String) {
         viewModelScope.launch {
-            adminRepo.gradeExamAttempt(attemptId, score, 70L, feedback)
-                .onSuccess { _bannerMessage.value = "Exam attempt graded ($score%)." }
-                .onFailure { _errorMessage.value = it.localizedMessage ?: "Grading failed." }
+            localStore.gradeExamAttempt(attemptId, score, 70L, feedback)
+            if (hasFirebaseSession()) {
+                adminRepo?.gradeExamAttempt(attemptId, score, 70L, feedback)
+            }
+            _bannerMessage.value = "Exam attempt graded ($score%)."
         }
     }
 
     fun seedCatalogNow() {
         viewModelScope.launch {
-            adminRepo.seedCatalogIfAdmin()
-                .onSuccess { _bannerMessage.value = "Default Academies A–G and courses synced to Firestore." }
-                .onFailure { _errorMessage.value = it.localizedMessage ?: "Catalog sync failed." }
+            val adm = adminRepo?.takeIf { hasFirebaseSession() }
+            if (adm != null) {
+                adm.seedCatalogIfAdmin()
+                    .onSuccess { _bannerMessage.value = "Default Academies A–G and courses synced to Firestore." }
+                    .onFailure { _errorMessage.value = it.localizedMessage ?: "Catalog sync requires Google/verified admin cloud session; local catalog is already active." }
+            } else {
+                _bannerMessage.value = "Default Academies A–G and all 7 courses are active in your local LMS vault."
+            }
         }
     }
 

@@ -29,9 +29,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Payment
 import androidx.compose.material.icons.filled.Person
@@ -40,6 +43,9 @@ import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -52,6 +58,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -69,9 +76,11 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.model.CertificateRecord
 import com.example.data.model.Course
 import com.example.data.model.Enrollment
 import com.example.data.model.PaymentRecord
@@ -92,17 +101,19 @@ import com.example.util.ReceiptImageHelper
 
 private enum class StudentTab(val label: String) {
     OVERVIEW("My Learning"),
-    CERTIFICATES("My Certificates"),
-    EXAMS("Exam Scores"),
-    PAYMENTS("Payments"),
-    NOTIFICATIONS("Notifications")
+    EXAMS("Exams"),
+    PAYMENTS("Payments & Receipts"),
+    CERTIFICATES("Certificates"),
+    NOTIFICATIONS("Alerts")
 }
 
 @Composable
 fun StudentDashboardScreen(
     state: AcademyDashboardState,
-    onOpenCourse: (Course) -> Unit,
+    onOpenCourseAtTab: (Course, Int) -> Unit,
+    onEnrollCourse: (Course) -> Unit,
     onOpenCertificationCheckout: (Course, Enrollment) -> Unit,
+    onOpenUploadReceipt: (Course?) -> Unit,
     onResubmitReceipt: (PaymentRecord) -> Unit,
     onIssueFromVerifiedPayment: (PaymentRecord) -> Unit,
     onUpdateProfile: (String, String, String, String, String?, Boolean) -> Unit,
@@ -119,10 +130,19 @@ fun StudentDashboardScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(StudentTab.entries) { tab ->
+                    val badgeCount = when (tab) {
+                        StudentTab.NOTIFICATIONS -> state.notifications.count { it.unread }
+                        StudentTab.PAYMENTS -> state.payments.count { it.status == "PENDING" }
+                        else -> 0
+                    }
                     FilterChip(
                         selected = activeTab == tab,
                         onClick = { activeTab = tab },
-                        label = { Text(tab.label) },
+                        label = {
+                            Text(
+                                if (badgeCount > 0) "${tab.label} ($badgeCount)" else tab.label
+                            )
+                        },
                         modifier = Modifier.testTag("student_tab_${tab.name.lowercase()}")
                     )
                 }
@@ -132,18 +152,28 @@ fun StudentDashboardScreen(
                 StudentTab.OVERVIEW -> StudentOverviewList(
                     state = state,
                     onEditProfile = { showEditProfile = true },
-                    onOpenCourse = onOpenCourse,
-                    onOpenCheckout = onOpenCertificationCheckout
+                    onOpenCourseAtTab = onOpenCourseAtTab,
+                    onEnrollCourse = onEnrollCourse,
+                    onOpenCheckout = onOpenCertificationCheckout,
+                    onOpenUploadReceipt = onOpenUploadReceipt
+                )
+                StudentTab.EXAMS -> ExamHistoryTabList(
+                    state = state,
+                    onOpenCourseExam = { course -> onOpenCourseAtTab(course, 2) },
+                    onEnrollAndStartExam = { course ->
+                        onEnrollCourse(course)
+                        onOpenCourseAtTab(course, 2)
+                    }
+                )
+                StudentTab.PAYMENTS -> PaymentHistoryTabList(
+                    state = state,
+                    onOpenUploadReceipt = { onOpenUploadReceipt(null) },
+                    onResubmitReceipt = onResubmitReceipt,
+                    onIssueFromPayment = onIssueFromVerifiedPayment
                 )
                 StudentTab.CERTIFICATES -> CertificatesTabList(
                     state = state,
                     onDownloadPdf = { cert -> QrAndPdfGenerator.shareCertificatePdf(context, cert) }
-                )
-                StudentTab.EXAMS -> ExamHistoryTabList(state)
-                StudentTab.PAYMENTS -> PaymentHistoryTabList(
-                    state = state,
-                    onResubmitReceipt = onResubmitReceipt,
-                    onIssueFromPayment = onIssueFromVerifiedPayment
                 )
                 StudentTab.NOTIFICATIONS -> NotificationsTabList(
                     state = state,
@@ -170,10 +200,19 @@ fun StudentDashboardScreen(
 private fun StudentOverviewList(
     state: AcademyDashboardState,
     onEditProfile: () -> Unit,
-    onOpenCourse: (Course) -> Unit,
-    onOpenCheckout: (Course, Enrollment) -> Unit
+    onOpenCourseAtTab: (Course, Int) -> Unit,
+    onEnrollCourse: (Course) -> Unit,
+    onOpenCheckout: (Course, Enrollment) -> Unit,
+    onOpenUploadReceipt: (Course?) -> Unit
 ) {
     val profile = state.profile
+    val completedLessonsTotal = state.lessonProgress.count { it.completed }
+    val examsPassedCount = state.enrollments.count { it.examPassed }
+    val unenrolledCourses = remember(state.courses, state.enrollments) {
+        val enrolledIds = state.enrollments.map { it.courseId }.toSet()
+        state.courses.filter { it.id !in enrolledIds }
+    }
+
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -211,13 +250,13 @@ private fun StudentOverviewList(
                             color = Color.White
                         )
                         Text(
-                            text = "${profile?.country ?: "Nigeria"} • ${profile?.role ?: "STUDENT"}",
+                            text = "${profile?.email ?: ""} • ${profile?.country ?: "Nigeria"}",
                             style = MaterialTheme.typography.bodySmall,
                             color = Color(0xFF93C5FD)
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -230,6 +269,20 @@ private fun StudentOverviewList(
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text("${profile?.achievementPoints ?: 50} XP", color = Color.White, style = MaterialTheme.typography.labelMedium)
                             }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = if (state.isCloudSynced) Icons.Default.CloudDone else Icons.Default.Storage,
+                                    contentDescription = "Sync status",
+                                    tint = if (state.isCloudSynced) EmeraldVerified else Color(0xFF93C5FD),
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = if (state.isCloudSynced) "Cloud Synced" else "Local LMS Vault",
+                                    color = Color(0xFFCBD5E1),
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
                         }
                     }
                     IconButton(onClick = onEditProfile, modifier = Modifier.testTag("edit_profile_button")) {
@@ -239,12 +292,28 @@ private fun StudentOverviewList(
             }
         }
 
-        // Quick Metrics
+        // 4 LMS Metrics
         item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                MetricMiniCard("Enrolled", "${state.enrollments.size}", ElectricBlue, Modifier.weight(1f))
-                MetricMiniCard("Exams", "${state.examAttempts.size}", SubtlePurple, Modifier.weight(1f))
-                MetricMiniCard("Certificates", "${state.certificates.size}", EmeraldVerified, Modifier.weight(1f))
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                if (maxWidth < 460.dp) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            MetricMiniCard("Courses", "${state.enrollments.size}", ElectricBlue, Modifier.weight(1f))
+                            MetricMiniCard("Lessons Done", "$completedLessonsTotal", SubtlePurple, Modifier.weight(1f))
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            MetricMiniCard("Exams Passed", "$examsPassedCount", AcademicGold, Modifier.weight(1f))
+                            MetricMiniCard("Certificates", "${state.certificates.size}", EmeraldVerified, Modifier.weight(1f))
+                        }
+                    }
+                } else {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        MetricMiniCard("Courses", "${state.enrollments.size}", ElectricBlue, Modifier.weight(1f))
+                        MetricMiniCard("Lessons Done", "$completedLessonsTotal", SubtlePurple, Modifier.weight(1f))
+                        MetricMiniCard("Exams Passed", "$examsPassedCount", AcademicGold, Modifier.weight(1f))
+                        MetricMiniCard("Certificates", "${state.certificates.size}", EmeraldVerified, Modifier.weight(1f))
+                    }
+                }
             }
         }
 
@@ -264,7 +333,7 @@ private fun StudentOverviewList(
                         Icon(Icons.Default.School, contentDescription = null, tint = ElectricBlue, modifier = Modifier.size(40.dp))
                         Text("No courses enrolled yet", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "Visit the Explore tab to browse Academies A–G and enroll in any course.",
+                            "Enroll directly below or browse Academies A–G in the Explore tab to start video lessons, labs, and final exams.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -297,31 +366,82 @@ private fun StudentOverviewList(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            if (course != null) {
+                        if (course != null) {
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 Button(
-                                    onClick = { onOpenCourse(course) },
+                                    onClick = { onOpenCourseAtTab(course, 0) },
                                     modifier = Modifier.testTag("resume_course_${course.id}")
                                 ) {
-                                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Default.MenuBook, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Resume Course")
+                                    Text("Lessons")
                                 }
-                                if (!hasCert && enr.certEligible) {
+                                OutlinedButton(
+                                    onClick = { onOpenCourseAtTab(course, 1) },
+                                    modifier = Modifier.testTag("open_labs_${course.id}")
+                                ) {
+                                    Icon(Icons.Default.Terminal, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Labs")
+                                }
+                                OutlinedButton(
+                                    onClick = { onOpenCourseAtTab(course, 2) },
+                                    modifier = Modifier.testTag("open_exam_${course.id}")
+                                ) {
+                                    Icon(Icons.Default.Quiz, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(if (enr.examPassed) "Exam (${enr.bestExamScore}%)" else "Take Exam")
+                                }
+                                if (!hasCert) {
                                     OutlinedButton(
-                                        onClick = { onOpenCheckout(course, enr) },
+                                        onClick = {
+                                            if (enr.certEligible) onOpenCheckout(course, enr)
+                                            else onOpenUploadReceipt(course)
+                                        },
                                         modifier = Modifier.testTag("pay_cert_${course.id}")
                                     ) {
-                                        Icon(Icons.Default.WorkspacePremium, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Default.WorkspacePremium, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Get Certificate")
+                                        Text(if (enr.certEligible) "Claim Certificate" else "Upload Receipt")
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (unenrolledCourses.isNotEmpty()) {
+            item {
+                Text("Available Courses to Enroll (${unenrolledCourses.size})", style = MaterialTheme.typography.titleLarge)
+            }
+            items(unenrolledCourses, key = { "enroll_${it.id}" }) { course ->
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(course.title, style = MaterialTheme.typography.titleMedium)
+                            Text("${course.academyName} • ${course.lessonCount} lessons • ${course.durationHours}h", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                onEnrollCourse(course)
+                                onOpenCourseAtTab(course, 0)
+                            },
+                            modifier = Modifier.testTag("quick_enroll_${course.id}")
+                        ) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Start")
                         }
                     }
                 }
@@ -343,7 +463,7 @@ private fun MetricMiniCard(label: String, value: String, color: Color, modifier:
 @Composable
 private fun CertificatesTabList(
     state: AcademyDashboardState,
-    onDownloadPdf: (com.example.data.model.CertificateRecord) -> Unit
+    onDownloadPdf: (CertificateRecord) -> Unit
 ) {
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { Text("My Digital Certificates", style = MaterialTheme.typography.headlineMedium) }
@@ -397,26 +517,95 @@ private fun CertificatesTabList(
 }
 
 @Composable
-private fun ExamHistoryTabList(state: AcademyDashboardState) {
+private fun ExamHistoryTabList(
+    state: AcademyDashboardState,
+    onOpenCourseExam: (Course) -> Unit,
+    onEnrollAndStartExam: (Course) -> Unit
+) {
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { Text("Examination History & Scores", style = MaterialTheme.typography.headlineMedium) }
+        item {
+            Text("Course Examinations & Assessments", style = MaterialTheme.typography.headlineMedium)
+            Text(
+                "Launch any course examination below or review your past graded attempts.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        items(state.exams, key = { "avail_${it.id}" }) { exam ->
+            val course = state.courses.firstOrNull { it.id == exam.courseId }
+            val enrollment = state.enrollments.firstOrNull { it.courseId == exam.courseId }
+            val examAttempts = state.examAttempts.filter { it.examId == exam.id }
+            val bestScore = examAttempts.maxOfOrNull { it.finalScorePercent } ?: enrollment?.bestExamScore ?: 0L
+            val passed = examAttempts.any { it.passed } || (enrollment?.examPassed == true)
+
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(exam.title, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "${course?.title ?: exam.courseId} • ${exam.durationMinutes} mins • Pass ${exam.passMarkPercent}%",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        StatusBadge(
+                            text = if (passed) "PASSED $bestScore%" else "Attempts ${examAttempts.size}/${exam.maxAttempts}",
+                            color = if (passed) EmeraldVerified else ElectricBlue
+                        )
+                    }
+                    if (course != null) {
+                        Button(
+                            onClick = {
+                                if (enrollment != null) onOpenCourseExam(course)
+                                else onEnrollAndStartExam(course)
+                            },
+                            enabled = examAttempts.size < exam.maxAttempts,
+                            modifier = Modifier.fillMaxWidth().testTag("student_launch_exam_${exam.id}")
+                        ) {
+                            Icon(Icons.Default.Quiz, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                when {
+                                    examAttempts.size >= exam.maxAttempts -> "Maximum Attempts Reached"
+                                    examAttempts.isEmpty() -> "Start Examination"
+                                    else -> "Open Exam & Attempt Again"
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text("Examination Attempt History (${state.examAttempts.size})", style = MaterialTheme.typography.titleLarge)
+        }
+
         if (state.examAttempts.isEmpty()) {
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Row(modifier = Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Quiz, contentDescription = null, tint = ElectricBlue)
                         Spacer(modifier = Modifier.width(12.dp))
-                        Text("You have not attempted any examinations yet.")
+                        Text("You have not submitted any examination attempts yet. Tap Start Examination above to begin.")
                     }
                 }
             }
         } else {
             items(state.examAttempts, key = { it.id.ifBlank { "${it.examId}_${it.attemptNumber}" } }) { att ->
                 val color = if (att.passed) EmeraldVerified else CrimsonAlert
+                val examTitle = state.exams.firstOrNull { it.id == att.examId }?.title ?: att.examId
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Attempt #${att.attemptNumber} • ${att.examId}", style = MaterialTheme.typography.titleMedium)
+                            Text("Attempt #${att.attemptNumber} • $examTitle", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                             StatusBadge(if (att.passed) "PASSED (${att.finalScorePercent}%)" else "FAILED (${att.finalScorePercent}%)", color)
                         }
                         Text("Status: ${att.status}", style = MaterialTheme.typography.bodySmall)
@@ -434,21 +623,78 @@ private fun ExamHistoryTabList(state: AcademyDashboardState) {
 @Composable
 private fun PaymentHistoryTabList(
     state: AcademyDashboardState,
+    onOpenUploadReceipt: () -> Unit,
     onResubmitReceipt: (PaymentRecord) -> Unit,
     onIssueFromPayment: (PaymentRecord) -> Unit
 ) {
     var previewPayment by remember { mutableStateOf<PaymentRecord?>(null) }
 
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { Text("Bank Transfer & Deposit History (NGN)", style = MaterialTheme.typography.headlineMedium) }
+        item { Text("Payments & Receipt Upload (NGN)", style = MaterialTheme.typography.headlineMedium) }
         item { MoniepointBankDetailsCard() }
+
+        // Always-available Payment Receipt Upload Space
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Surface(
+                    color = ElectricBlue.copy(alpha = 0.06f),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.5.dp, ElectricBlue.copy(alpha = 0.65f), RoundedCornerShape(16.dp))
+                        .clickable { onOpenUploadReceipt() }
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.CloudUpload,
+                            contentDescription = "Upload payment receipt",
+                            tint = ElectricBlue,
+                            modifier = Modifier.size(38.dp)
+                        )
+                        Text(
+                            text = "Upload Payment Receipt / Deposit Slip",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Made a bank transfer or direct deposit to Debels ICT Solutions (8224910078, Moniepoint MFB)? Tap below to select your course, enter payer details, and upload your receipt image.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Button(
+                            onClick = onOpenUploadReceipt,
+                            modifier = Modifier.fillMaxWidth().testTag("open_upload_receipt_button")
+                        ) {
+                            Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Upload New Payment Receipt")
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Text(
+                "Submitted Receipts (${state.payments.size})",
+                style = MaterialTheme.typography.titleLarge
+            )
+        }
+
         if (state.payments.isEmpty()) {
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                    Row(modifier = Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(modifier = Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Payment, contentDescription = null, tint = ElectricBlue)
                         Spacer(modifier = Modifier.width(12.dp))
-                        Text("No bank transfer or deposit receipts uploaded yet.")
+                        Text("No receipts submitted yet. Use the upload button above once you transfer.")
                     }
                 }
             }
@@ -551,8 +797,22 @@ private fun NotificationsTabList(
     state: AcademyDashboardState,
     onMarkRead: (String) -> Unit
 ) {
+    val unreadExists = state.notifications.any { it.unread }
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { Text("Notifications & Email Alerts", style = MaterialTheme.typography.headlineMedium) }
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Notifications & Alerts", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
+                if (unreadExists) {
+                    TextButton(onClick = { onMarkRead("*") }, modifier = Modifier.testTag("mark_all_notifications_read")) {
+                        Text("Mark all read")
+                    }
+                }
+            }
+        }
         if (state.notifications.isEmpty()) {
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {

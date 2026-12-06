@@ -260,179 +260,426 @@ object DefaultCatalog {
         "course_ict_office" to listOf(
             CourseLesson(
                 id = "les_ict_1", courseId = "course_ict_office", sectionTitle = "Module 1: Core Systems",
-                title = "Computer Architecture & Operating Systems", contentType = "TEXT",
-                bodyMarkdown = "Explore CPU, RAM, NVMe/SSD storage, motherboard buses, and how Windows/Linux manage filesystems, drivers, and system processes.",
-                codeSnippet = "System Check:\n- CPU: Fetch -> Decode -> Execute cycle\n- RAM: Volatile working memory\n- Storage: Persistent NVMe / SSD partitions",
-                videoUrl = "", attachmentName = "ICT_Module1_Workbook.pdf", durationMinutes = 20L, orderIndex = 1L, published = true
+                title = "Computer Architecture & Operating Systems", contentType = "VIDEO",
+                bodyMarkdown = """
+                    |1. Hardware vs Software Architecture
+                    |A modern workstation pairs the Central Processing Unit (CPU), Random Access Memory (RAM), non-volatile NVMe/SSD storage, motherboard buses, and input/output peripherals. Every instruction passes through the Fetch -> Decode -> Execute cycle inside the CPU's ALU and Control Unit.
+                    |
+                    |2. Memory Hierarchy & Data Persistence
+                    |• Registers & L1/L2/L3 Cache: Ultra-fast SRAM inside the processor.
+                    |• RAM (DDR4/DDR5): Volatile working memory cleared when power turns off.
+                    |• NVMe / SSD Storage: Persistent flash storage retaining OS files and documents.
+                    |
+                    |3. Operating System Duties
+                    |Windows, Linux, and macOS schedule CPU threads, manage virtual memory paging, enforce user permissions, organize hierarchical NTFS/ext4 file systems, and load signed device drivers safely.
+                    |
+                    |Key Exam Takeaway: RAM is volatile (temporary), whereas SSD/HDD storage is persistent; backups protect against hardware failure and ransomware.
+                """.trimMargin(),
+                codeSnippet = "System Check:\n- CPU: Fetch -> Decode -> Execute cycle\n- RAM: Volatile working memory (clears on power off)\n- Storage: Persistent NVMe / SSD partitions\n- OS Tasks: Process scheduling, file systems, device drivers",
+                videoUrl = "debels://video/course_ict_office/les_ict_1",
+                attachmentName = "ICT_Module1_Workbook.pdf", durationMinutes = 20L, orderIndex = 1L, published = true
             ),
             CourseLesson(
                 id = "les_ict_2", courseId = "course_ict_office", sectionTitle = "Module 2: Spreadsheets",
                 title = "Microsoft Excel Formulas, XLOOKUP & Pivot Analysis", contentType = "CODE",
-                bodyMarkdown = "Automate financial and operational reports in NGN using SUMIFS, IFERROR, XLOOKUP, and dynamic PivotTables.",
-                codeSnippet = "=SUMIFS(Payments[Amount_NGN], Payments[Status], \"VERIFIED\", Payments[Academy], \"Cybersecurity\")\n=XLOOKUP(A2, Students[ID], Students[Full_Name], \"Not Found\")",
-                videoUrl = "", attachmentName = "Excel_NGN_Finance_Template.xlsx", durationMinutes = 25L, orderIndex = 2L, published = true
+                bodyMarkdown = """
+                    |1. Conditional Financial Aggregation in NGN
+                    |When reconciling tuition or Moniepoint MFB bank deposits across academies, use SUMIFS rather than manual filtering. SUMIFS evaluates multiple criteria simultaneously (e.g., Status = "VERIFIED" AND Academy = "Cybersecurity").
+                    |
+                    |2. Modern Lookup Functions (XLOOKUP vs VLOOKUP)
+                    |XLOOKUP searches any column left or right, defaults to an exact match, and accepts a built-in fallback string ("Not Found") so dashboards stay clean without nesting IFERROR everywhere.
+                    |
+                    |3. Dynamic PivotTables & Data Validation
+                    |Convert raw tabular ranges into named Excel Tables (Ctrl + T), enforce dropdown Data Validation for payment statuses, and summarize monthly revenue in seconds using PivotTables and Slicers.
+                    |
+                    |Key Exam Takeaway: Always lock reference ranges with absolute addressing (${'$'}C${'$'}2:${'$'}C${'$'}50) before dragging formulas down rows.
+                """.trimMargin(),
+                codeSnippet = "=SUMIFS(Payments[Amount_NGN], Payments[Status], \"VERIFIED\", Payments[Academy], \"Cybersecurity\")\n=XLOOKUP(A2, Students[ID], Students[Full_Name], \"Not Found\")\n=SUMIF(D2:D50, \"VERIFIED\", C2:C50)",
+                videoUrl = "debels://video/course_ict_office/les_ict_2",
+                attachmentName = "Excel_NGN_Finance_Template.xlsx", durationMinutes = 25L, orderIndex = 2L, published = true
             ),
             CourseLesson(
                 id = "les_ict_3", courseId = "course_ict_office", sectionTitle = "Module 3: Documents & Databases",
-                title = "Word Executive Formatting, PowerPoint & MS Access", contentType = "TEXT",
-                bodyMarkdown = "Structure corporate proposals with styles and TOCs, design high-impact slide decks, and build normalized Access tables with primary keys.",
-                codeSnippet = "", videoUrl = "", attachmentName = "Access_Relational_Guide.pdf", durationMinutes = 20L, orderIndex = 3L, published = true
+                title = "Word Executive Formatting, PowerPoint & MS Access", contentType = "VIDEO",
+                bodyMarkdown = """
+                    |1. Structured Documents in Microsoft Word
+                    |Never format headings manually with ad-hoc font sizes. Apply built-in Heading 1, Heading 2, and Body styles so Word automatically generates clickable Tables of Contents, consistent headers/footers, and accessible PDF exports.
+                    |
+                    |2. High-Impact PowerPoint Presentations
+                    |Follow the 6x6 rule (max 6 bullets per slide, 6 words per bullet), use high-contrast typography, and use visual charts instead of dense paragraphs.
+                    |
+                    |3. Relational Tables in Microsoft Access
+                    |Unlike spreadsheets, relational databases eliminate duplicate data by assigning a unique Primary Key (e.g., Student_ID) to every record and linking tables with Foreign Keys.
+                    |
+                    |Key Exam Takeaway: Primary Keys guarantee each row in an Access table is uniquely identifiable and prevent orphan duplicate records.
+                """.trimMargin(),
+                codeSnippet = "Students Table:\n  [PK] StudentID (AutoNumber)\n  FullName (Short Text, Required)\n  Email (Short Text, Indexed Unique)\n\nEnrollments Table:\n  [PK] EnrollmentID\n  [FK] StudentID -> Students.StudentID",
+                videoUrl = "debels://video/course_ict_office/les_ict_3",
+                attachmentName = "Access_Relational_Guide.pdf", durationMinutes = 20L, orderIndex = 3L, published = true
             ),
             CourseLesson(
                 id = "les_ict_4", courseId = "course_ict_office", sectionTitle = "Module 4: Maintenance",
                 title = "Digital Literacy, Cloud Collaboration & PC Troubleshooting", contentType = "LAB",
-                bodyMarkdown = "Diagnose boot errors, thermal throttling, DNS connectivity issues, and safe cloud backup hygiene.",
-                codeSnippet = "ipconfig /flushdns\nsfc /scannow\nchkdsk C: /f",
-                videoUrl = "", attachmentName = "Troubleshooting_Checklist.pdf", durationMinutes = 25L, orderIndex = 4L, published = true
+                bodyMarkdown = """
+                    |1. Systematic Network & OS Troubleshooting
+                    |Follow a structured diagnostic order: verify physical cables/Wi-Fi, renew DHCP IP lease, flush stale DNS resolver caches (`ipconfig /flushdns`), and run system file integrity scans (`sfc /scannow`).
+                    |
+                    |2. Thermal & Storage Hygiene
+                    |Keep at least 15% free SSD capacity for wear-leveling and swap performance, monitor cooling vents for dust buildup, and disable unnecessary startup programs.
+                    |
+                    |3. Cloud Collaboration & 3-2-1 Backup Rule
+                    |Maintain 3 copies of vital work across 2 different media types, with 1 offsite encrypted cloud copy and Two-Factor Authentication (2FA) enabled.
+                    |
+                    |Key Exam Takeaway: `ipconfig /flushdns` clears stale local DNS records when websites move servers or fail to resolve.
+                """.trimMargin(),
+                codeSnippet = "ipconfig /flushdns\nipconfig /release && ipconfig /renew\nsfc /scannow\nchkdsk C: /f",
+                videoUrl = "debels://video/course_ict_office/les_ict_4",
+                attachmentName = "Troubleshooting_Checklist.pdf", durationMinutes = 25L, orderIndex = 4L, published = true
             )
         ),
         "course_python_fullstack" to listOf(
             CourseLesson(
                 id = "les_py_1", courseId = "course_python_fullstack", sectionTitle = "Module 1: Web Foundations",
-                title = "Semantic HTML5, Modern CSS Grid & Responsive UI", contentType = "CODE",
-                bodyMarkdown = "Build accessible, mobile-first layouts using Flexbox, CSS Grid, and semantic landmarks.",
-                codeSnippet = "<main class=\"grid md:grid-cols-3 gap-6\">\n  <article class=\"card\">Debels Tech Academy</article>\n</main>",
-                videoUrl = "", attachmentName = "HTML_CSS_Cheatsheet.pdf", durationMinutes = 25L, orderIndex = 1L, published = true
+                title = "Semantic HTML5, Modern CSS Grid & Responsive UI", contentType = "VIDEO",
+                bodyMarkdown = """
+                    |1. Semantic HTML5 Landmarks
+                    |Use `<header>`, `<nav>`, `<main>`, `<article>`, and `<footer>` instead of generic `<div>` containers. Screen readers, search engines, and assistive tools rely on semantic tags and `alt` attributes for accessibility.
+                    |
+                    |2. Flexbox vs CSS Grid
+                    |Use Flexbox (`display: flex`) for one-dimensional rows/columns (navbars, button groups) and CSS Grid (`display: grid`) for two-dimensional responsive card galleries.
+                    |
+                    |3. Mobile-First Breakpoints
+                    |Start styling for 360px portrait viewports, then progressively expand layouts at `768px` and `1024px` using relative `rem` units and fluid containers.
+                """.trimMargin(),
+                codeSnippet = "<main class=\"grid md:grid-cols-3 gap-6\">\n  <article class=\"card\">\n    <h2>Debels Tech Academy</h2>\n    <p>Accessible semantic structure</p>\n  </article>\n</main>",
+                videoUrl = "debels://video/course_python_fullstack/les_py_1",
+                attachmentName = "HTML_CSS_Cheatsheet.pdf", durationMinutes = 25L, orderIndex = 1L, published = true
             ),
             CourseLesson(
                 id = "les_py_2", courseId = "course_python_fullstack", sectionTitle = "Module 2: Python Core",
                 title = "Python Functions, Data Structures & Clean Logic", contentType = "CODE",
-                bodyMarkdown = "Write clean, testable Python functions with dictionaries, list comprehensions, and type hints.",
-                codeSnippet = "def calculate_pass_status(score: int, pass_mark: int = 70) -> bool:\n    return score >= pass_mark",
-                videoUrl = "", attachmentName = "Python_Core_Workbook.pdf", durationMinutes = 30L, orderIndex = 2L, published = true
+                bodyMarkdown = """
+                    |1. Pure Functions & Type Annotations
+                    |Writing clean backend code starts with small, single-responsibility functions using explicit type hints (`score: int -> str`) and early input validation guards.
+                    |
+                    |2. Core Collections: Lists, Dicts, Sets
+                    |• `dict` provides O(1) average lookup for mapping student IDs to enrollment records.
+                    |• `set` enforces uniqueness when tracking completed lesson IDs.
+                    |• List comprehensions filter and transform collections cleanly.
+                    |
+                    |3. Defensive Boundary Checks
+                    |Always guard against out-of-range inputs (like negative exam scores or scores > 100) before computing pass/fail thresholds.
+                """.trimMargin(),
+                codeSnippet = "def evaluate_candidate(score: int, pass_mark: int = 70) -> str:\n    if score < 0 or score > 100:\n        raise ValueError(\"Score must be between 0 and 100\")\n    return \"PASS\" if score >= pass_mark else \"RETRY\"",
+                videoUrl = "debels://video/course_python_fullstack/les_py_2",
+                attachmentName = "Python_Core_Workbook.pdf", durationMinutes = 30L, orderIndex = 2L, published = true
             ),
             CourseLesson(
                 id = "les_py_3", courseId = "course_python_fullstack", sectionTitle = "Module 3: React & State",
-                title = "React.js Components, Hooks & TypeScript", contentType = "CODE",
-                bodyMarkdown = "Design reusable typed React components with state hooks and API data fetching.",
-                codeSnippet = "export function CourseBadge({ level }: { level: string }) {\n  return <span className=\"badge\">{level}</span>;\n}",
-                videoUrl = "", attachmentName = "React_TS_Patterns.pdf", durationMinutes = 30L, orderIndex = 3L, published = true
+                title = "React.js Components, Hooks & TypeScript", contentType = "VIDEO",
+                bodyMarkdown = """
+                    |1. Declarative Component Architecture
+                    |React renders UI as a deterministic function of state and props. Split pages into small presentational components paired with custom data hooks.
+                    |
+                    |2. Mastering Hooks (`useState`, `useEffect`, `useMemo`)
+                    |`useState` stores interactive local state (form inputs, filters), while `useEffect` synchronizes external API subscriptions with cleanup functions to prevent memory leaks.
+                    |
+                    |3. TypeScript Safety
+                    |Define strict interfaces for Course, Enrollment, and Payment payloads so mismatched API fields are caught at compile time.
+                """.trimMargin(),
+                codeSnippet = "export function CourseBadge({ level }: { level: 'BEGINNER' | 'INTERMEDIATE' }) {\n  const [selected, setSelected] = React.useState(false);\n  return <button onClick={() => setSelected(!selected)}>{level}</button>;\n}",
+                videoUrl = "debels://video/course_python_fullstack/les_py_3",
+                attachmentName = "React_TS_Patterns.pdf", durationMinutes = 30L, orderIndex = 3L, published = true
             ),
             CourseLesson(
                 id = "les_py_4", courseId = "course_python_fullstack", sectionTitle = "Module 4: REST APIs",
                 title = "Node.js API Development, Validation & Security", contentType = "LAB",
-                bodyMarkdown = "Create RESTful endpoints with input validation, JWT/session verification, and parameterized database queries.",
-                codeSnippet = "app.post('/api/v1/enroll', requireAuth, async (req, res) => {\n  const { courseId } = req.body;\n  // Validate & insert parameterized record\n});",
-                videoUrl = "", attachmentName = "API_Design_Spec.pdf", durationMinutes = 35L, orderIndex = 4L, published = true
+                bodyMarkdown = """
+                    |1. RESTful Endpoints & HTTP Status Codes
+                    |Return `200 OK` for reads, `201 Created` when a POST creates a new enrollment or payment record, `400 Bad Request` for malformed input, `401 Unauthorized` when missing a session token, and `403 Forbidden` for insufficient role permissions.
+                    |
+                    |2. Server-Side Payment & Role Integrity
+                    |Never trust client-submitted price totals or `"verified": true` flags. Always recalculate NGN totals on the server and verify bank receipts via authenticated Admin endpoints.
+                    |
+                    |3. Safe Sandboxing
+                    |Never execute untrusted user code with `eval()` or raw shell calls on production servers; use static analysis or isolated ephemeral sandboxes.
+                """.trimMargin(),
+                codeSnippet = "app.post('/api/v1/enroll', requireAuth, async (req, res) => {\n  const { courseId } = req.body;\n  // Validate schema, verify course exists, insert parameterized row\n  return res.status(201).json({ status: 'ENROLLED', courseId });\n});",
+                videoUrl = "debels://video/course_python_fullstack/les_py_4",
+                attachmentName = "API_Design_Spec.pdf", durationMinutes = 35L, orderIndex = 4L, published = true
             )
         ),
         "course_cyber_soc" to listOf(
             CourseLesson(
                 id = "les_sec_1", courseId = "course_cyber_soc", sectionTitle = "Module 1: Security Pillars",
-                title = "CIA Triad, Threat Actors & Authorized Ethics", contentType = "TEXT",
-                bodyMarkdown = "Understand Confidentiality, Integrity, Availability, rules of engagement, and legal authorization boundaries for security testing.",
-                codeSnippet = "Rules of Engagement:\n1. Written authorization required\n2. Isolated sandbox targets only\n3. Zero production disruption",
-                videoUrl = "", attachmentName = "Security_Ethics_Charter.pdf", durationMinutes = 20L, orderIndex = 1L, published = true
+                title = "CIA Triad, Threat Actors & Authorized Ethics", contentType = "VIDEO",
+                bodyMarkdown = """
+                    |1. The CIA Triad & Least Privilege
+                    |• Confidentiality: Prevent unauthorized disclosure via encryption and RBAC.
+                    |• Integrity: Guarantee data hasn't been tampered with using cryptographic hashes (SHA-256) and signatures.
+                    |• Availability: Ensure resilient uptime against DoS and hardware faults.
+                    |
+                    |2. Principle of Least Privilege
+                    |Grant every user, admin, and microservice strictly the minimum permissions necessary for its duties.
+                    |
+                    |3. Authorized Security Rules of Engagement
+                    |Ethical security assessments require explicit written authorization and must run exclusively inside isolated sandbox targets to prevent damage or legal violations.
+                """.trimMargin(),
+                codeSnippet = "Rules of Engagement:\n1. Explicit written scope authorization required\n2. Isolated sandbox targets only\n3. Zero unauthorized production probing",
+                videoUrl = "debels://video/course_cyber_soc/les_sec_1",
+                attachmentName = "Security_Ethics_Charter.pdf", durationMinutes = 20L, orderIndex = 1L, published = true
             ),
             CourseLesson(
                 id = "les_sec_2", courseId = "course_cyber_soc", sectionTitle = "Module 2: Web Security",
                 title = "OWASP Top 10: SQL Injection, XSS & Broken Access Control", contentType = "CODE",
-                bodyMarkdown = "Identify injection flaws in vulnerable code and remediate using parameterized queries and output encoding.",
-                codeSnippet = "// Vulnerable:\n\"SELECT * FROM users WHERE email = '\" + email + \"'\"\n// Remediated (Parameterized):\n\"SELECT * FROM users WHERE email = $1\"",
-                videoUrl = "", attachmentName = "OWASP_Defense_Guide.pdf", durationMinutes = 30L, orderIndex = 2L, published = true
+                bodyMarkdown = """
+                    |1. Preventing SQL Injection (SQLi)
+                    |Concatenating user input directly into SQL strings lets attackers alter query logic. Parameterized queries (prepared statements using `?` or `$1`) strictly separate SQL code from untrusted data values.
+                    |
+                    |2. Broken Access Control & IDOR
+                    |Always enforce ownership checks (`existing.userId == auth.uid`) and server-side role guards on every API route and Firestore security rule.
+                    |
+                    |3. Cross-Site Scripting (XSS)
+                    |Encode untrusted user output and enforce strict Content Security Policy (CSP) headers instead of injecting raw HTML strings.
+                """.trimMargin(),
+                codeSnippet = "// Vulnerable:\n\"SELECT * FROM students WHERE email = '\" + email + \"'\"\n\n// Remediated (Parameterized):\n\"SELECT * FROM students WHERE email = $1\"",
+                videoUrl = "debels://video/course_cyber_soc/les_sec_2",
+                attachmentName = "OWASP_Defense_Guide.pdf", durationMinutes = 30L, orderIndex = 2L, published = true
             ),
             CourseLesson(
                 id = "les_sec_3", courseId = "course_cyber_soc", sectionTitle = "Module 3: SOC & Forensics",
                 title = "Log Analysis, Intrusion Detection & Digital Forensics", contentType = "LAB",
-                bodyMarkdown = "Inspect simulated firewall and auth logs to spot brute-force anomalies and preserve forensic hash integrity.",
+                bodyMarkdown = """
+                    |1. Preserving Evidence Integrity
+                    |Before inspecting any captured disk image or log archive, compute and record a cryptographic SHA-256 digest (`sha256sum`) to prove chain-of-custody integrity.
+                    |
+                    |2. Spotting Brute-Force & Credential Stuffing
+                    |Security Operations (SOC) analysts correlate failed authentication bursts by source IP, timestamp spikes, and impossible travel patterns.
+                    |
+                    |3. Containment & Eradication
+                    |Block offending IPs, rotate compromised tokens/credentials, patch the root entry vector, and document findings in an incident timeline.
+                """.trimMargin(),
                 codeSnippet = "sha256sum evidence_disk.img > evidence.sha256\ngrep \"Failed password\" /var/log/auth_sample.log | awk '{print $11}' | sort | uniq -c",
-                videoUrl = "", attachmentName = "SOC_Playbook.pdf", durationMinutes = 30L, orderIndex = 3L, published = true
+                videoUrl = "debels://video/course_cyber_soc/les_sec_3",
+                attachmentName = "SOC_Playbook.pdf", durationMinutes = 30L, orderIndex = 3L, published = true
             ),
             CourseLesson(
                 id = "les_sec_4", courseId = "course_cyber_soc", sectionTitle = "Module 4: Defense",
-                title = "Vulnerability Assessment & Hardening Report", contentType = "TEXT",
-                bodyMarkdown = "Score findings with CVSS, prioritize remediation, and communicate executive risk clearly.",
-                codeSnippet = "", videoUrl = "", attachmentName = "VAPT_Report_Template.pdf", durationMinutes = 25L, orderIndex = 4L, published = true
+                title = "Vulnerability Assessment & Hardening Report", contentType = "VIDEO",
+                bodyMarkdown = """
+                    |1. Risk Scoring with CVSS
+                    |Evaluate vulnerabilities using Base Score metrics: Attack Vector, Complexity, Privileges Required, and Impact on Confidentiality/Integrity/Availability.
+                    |
+                    |2. Defense-in-Depth Hardening
+                    |Combine salted password hashing, brute-force rate limiting, HTTPS/TLS transport security, minimal Android permissions, and zero-trust database rules.
+                    |
+                    |3. Executive Reporting
+                    |Translate technical findings into prioritized remediation steps with clear owners and verification tests.
+                """.trimMargin(),
+                codeSnippet = "Remediation Priority Matrix:\n[CRITICAL] Missing auth check on admin endpoint -> Patch immediately\n[HIGH]     No rate-limit on login endpoint      -> Add lockout guard\n[MEDIUM]   Verbose error stack trace            -> Sanitize client msg",
+                videoUrl = "debels://video/course_cyber_soc/les_sec_4",
+                attachmentName = "VAPT_Report_Template.pdf", durationMinutes = 25L, orderIndex = 4L, published = true
             )
         ),
         "course_embedded_arduino" to listOf(
             CourseLesson(
                 id = "les_eng_1", courseId = "course_embedded_arduino", sectionTitle = "Module 1: Electronics",
-                title = "Voltage, Current, Resistors & Digital Logic Gates", contentType = "TEXT",
-                bodyMarkdown = "Apply Ohm's Law (V = I * R), calculate LED current-limiting resistors, and design AND/OR/XOR combinational circuits.",
-                codeSnippet = "R = (V_source - V_led) / I_led\nExample: (5.0V - 2.0V) / 0.015A = 200 Ohms -> use 220 Ohm resistor",
-                videoUrl = "", attachmentName = "Electronics_Formula_Sheet.pdf", durationMinutes = 25L, orderIndex = 1L, published = true
+                title = "Voltage, Current, Resistors & Digital Logic Gates", contentType = "VIDEO",
+                bodyMarkdown = """
+                    |1. Ohm's Law & Power Calculations
+                    |Voltage (`V`), Current (`I` in Amps), and Resistance (`R` in Ohms) obey `V = I × R`. To protect a 2.0V LED drawing 15mA from a 5.0V source: `R = (5.0 - 2.0) / 0.015 = 200 Ohms` (use standard 220 Ohm).
+                    |
+                    |2. Combinational Digital Logic
+                    |• AND gate outputs HIGH only when ALL inputs are HIGH.
+                    |• OR gate outputs HIGH when AT LEAST ONE input is HIGH.
+                    |• XOR outputs HIGH when inputs differ (foundation of binary adders).
+                """.trimMargin(),
+                codeSnippet = "R = (V_source - V_led) / I_led\nExample 1: (5.0V - 2.0V) / 0.015A = 200 Ohms\nExample 2: (5.0V - 2.0V) / 0.020A = 150 Ohms",
+                videoUrl = "debels://video/course_embedded_arduino/les_eng_1",
+                attachmentName = "Electronics_Formula_Sheet.pdf", durationMinutes = 25L, orderIndex = 1L, published = true
             ),
             CourseLesson(
                 id = "les_eng_2", courseId = "course_embedded_arduino", sectionTitle = "Module 2: Microcontrollers",
                 title = "Arduino GPIO, PWM & Sensor Telemetry", contentType = "CODE",
-                bodyMarkdown = "Program digital outputs, read analog ADC sensors, and drive servo actuators safely.",
+                bodyMarkdown = """
+                    |1. Digital I/O & Pin Modes
+                    |Configure pins once in `setup()` using `pinMode(pin, OUTPUT)` or `INPUT_PULLUP`, then drive actuators cleanly inside `loop()`.
+                    |
+                    |2. Pulse Width Modulation (PWM)
+                    |PWM switches a digital pin on/off rapidly to vary average power—ideal for dimming LEDs, controlling DC motor speed, and driving servo angles.
+                    |
+                    |3. Analog-to-Digital Conversion (ADC)
+                    |Read analog sensors (temperature, light LDR) via `analogRead(A0)` (0–1023 on 10-bit Arduino Uno).
+                """.trimMargin(),
                 codeSnippet = "void setup() { pinMode(13, OUTPUT); }\nvoid loop() {\n  digitalWrite(13, HIGH);\n  delay(500);\n  digitalWrite(13, LOW);\n  delay(500);\n}",
-                videoUrl = "", attachmentName = "Arduino_Pinout_Diagram.pdf", durationMinutes = 30L, orderIndex = 2L, published = true
+                videoUrl = "debels://video/course_embedded_arduino/les_eng_2",
+                attachmentName = "Arduino_Pinout_Diagram.pdf", durationMinutes = 30L, orderIndex = 2L, published = true
             ),
             CourseLesson(
                 id = "les_eng_3", courseId = "course_embedded_arduino", sectionTitle = "Module 3: Diagnostics",
                 title = "PC Hardware Maintenance & Multimeter Fault Isolation", contentType = "LAB",
-                bodyMarkdown = "Trace PSU rail voltages, POST beep codes, RAM seating faults, and ESD-safe repair procedures.",
-                codeSnippet = "ATX Rails:\n+12V (+/-5%): 11.40V - 12.60V\n+5V  (+/-5%):  4.75V -  5.25V\n+3.3V(+/-5%):  3.14V -  3.47V",
-                videoUrl = "", attachmentName = "Hardware_Bench_Guide.pdf", durationMinutes = 25L, orderIndex = 3L, published = true
+                bodyMarkdown = """
+                    |1. ESD Safety First
+                    |Static discharge above 30V can silently degrade CMOS integrated circuits. Always ground yourself with an **ESD wrist strap** before touching motherboards, CPUs, or RAM modules.
+                    |
+                    |2. Verifying ATX Power Supply Rails
+                    |Test +12V, +5V, and +3.3V DC rails with a digital multimeter within ±5% ATX tolerance limits before replacing suspected motherboards.
+                    |
+                    |3. POST Beep Codes & Thermal Paste Servicing
+                    |Isolate No-POST faults by testing single RAM sticks, inspecting capacitor bulging, and renewing dried CPU thermal compound.
+                """.trimMargin(),
+                codeSnippet = "ATX PSU Voltage Tolerance (±5%):\n+12V  -> 11.40V to 12.60V\n+5V   ->  4.75V to  5.25V\n+3.3V ->  3.14V to  3.47V",
+                videoUrl = "debels://video/course_embedded_arduino/les_eng_3",
+                attachmentName = "Hardware_Bench_Guide.pdf", durationMinutes = 25L, orderIndex = 3L, published = true
             )
         ),
         "course_net_routing" to listOf(
             CourseLesson(
                 id = "les_net_1", courseId = "course_net_routing", sectionTitle = "Module 1: TCP/IP",
-                title = "OSI Model, IPv4 Subnetting & CIDR Calculation", contentType = "CODE",
-                bodyMarkdown = "Partition enterprise IPv4 networks efficiently using subnet masks, network addresses, and broadcast bounds.",
-                codeSnippet = "192.168.10.0/26 -> Mask: 255.255.255.192\nUsable hosts per subnet: 2^6 - 2 = 62 hosts",
-                videoUrl = "", attachmentName = "Subnetting_Chart.pdf", durationMinutes = 30L, orderIndex = 1L, published = true
+                title = "OSI Model, IPv4 Subnetting & CIDR Calculation", contentType = "VIDEO",
+                bodyMarkdown = """
+                    |1. The 7-Layer OSI & 4-Layer TCP/IP Models
+                    |• Layer 1 (Physical): Cables, fiber, Wi-Fi RF signals.
+                    |• Layer 2 (Data Link): MAC addresses & Ethernet switches.
+                    |• Layer 3 (Network): IP addresses & routers.
+                    |• Layer 4 (Transport): TCP (reliable) & UDP (low-latency).
+                    |• Layer 7 (Application): DNS, HTTP/HTTPS, SSH.
+                    |
+                    |2. IPv4 CIDR Subnetting Formula
+                    |Usable hosts = `2^(32 - prefix) - 2` (subtracting network ID and broadcast address).
+                    |• `/26` -> Mask `255.255.255.192` -> `2^6 - 2 = 62` usable hosts.
+                    |• `/25` -> Mask `255.255.255.128` -> `2^7 - 2 = 126` usable hosts.
+                """.trimMargin(),
+                codeSnippet = "192.168.10.0/26 -> Mask: 255.255.255.192 (62 usable hosts)\n10.20.0.0/25    -> Mask: 255.255.255.128 (126 usable hosts)",
+                videoUrl = "debels://video/course_net_routing/les_net_1",
+                attachmentName = "Subnetting_Chart.pdf", durationMinutes = 30L, orderIndex = 1L, published = true
             ),
             CourseLesson(
                 id = "les_net_2", courseId = "course_net_routing", sectionTitle = "Module 2: Switching & Routing",
                 title = "VLAN Trunking, Inter-VLAN Routing & OSPF", contentType = "CODE",
-                bodyMarkdown = "Segment campus traffic across VLANs and configure dynamic OSPF routing tables.",
-                codeSnippet = "interface GigabitEthernet0/1\n switchport mode access\n switchport access vlan 20",
-                videoUrl = "", attachmentName = "Routing_Topology_Lab.pdf", durationMinutes = 30L, orderIndex = 2L, published = true
+                bodyMarkdown = """
+                    |1. Why Segment Networks with VLANs?
+                    |Virtual LANs separate broadcast domains logically—isolating Guest Wi-Fi from Finance servers or Student Labs—reducing broadcast congestion and containing lateral movement.
+                    |
+                    |2. Access vs Trunk Ports (802.1Q)
+                    |Access ports carry untagged frames for one VLAN (end-user PCs). Trunk ports tag multiple VLANs across switch-to-switch or switch-to-router uplinks.
+                    |
+                    |3. Dynamic Routing with OSPF
+                    |Routers exchange link-state advertisements to compute loop-free shortest paths automatically when a link fails.
+                """.trimMargin(),
+                codeSnippet = "vlan 30\n name STUDENTS_LAB\ninterface GigabitEthernet0/1\n switchport mode access\n switchport access vlan 30",
+                videoUrl = "debels://video/course_net_routing/les_net_2",
+                attachmentName = "Routing_Topology_Lab.pdf", durationMinutes = 30L, orderIndex = 2L, published = true
             ),
             CourseLesson(
                 id = "les_net_3", courseId = "course_net_routing", sectionTitle = "Module 3: Troubleshooting",
                 title = "Wireless Security (WPA3) & Packet Path Diagnostics", contentType = "LAB",
-                bodyMarkdown = "Resolve gateway, ARP, DNS, and DHCP lease conflicts systematically from Layer 1 to Layer 7.",
-                codeSnippet = "ping 8.8.8.8\ntraceroute 10.0.20.1\nnslookup debelsacademy.com",
-                videoUrl = "", attachmentName = "Network_Troubleshooting_SOP.pdf", durationMinutes = 25L, orderIndex = 3L, published = true
+                bodyMarkdown = """
+                    |1. DNS & Connectivity Diagnostics
+                    |DNS translates domain names (debelsacademy.com) into IP addresses. Test loopback (`127.0.0.1`), default gateway (`ping`), hop path (`traceroute`), and name resolution (`nslookup`).
+                    |
+                    |2. Enterprise Wi-Fi Hardening
+                    |Deploy WPA3-SAE or WPA2-Enterprise (802.1X RADIUS), disable WPS, separate 5GHz/6GHz channels to minimize interference, and isolate guest SSIDs.
+                """.trimMargin(),
+                codeSnippet = "ping 127.0.0.1\nping 8.8.8.8\ntraceroute 10.0.20.1\nnslookup debelsacademy.com",
+                videoUrl = "debels://video/course_net_routing/les_net_3",
+                attachmentName = "Network_Troubleshooting_SOP.pdf", durationMinutes = 25L, orderIndex = 3L, published = true
             )
         ),
         "course_ai_applied" to listOf(
             CourseLesson(
                 id = "les_ai_1", courseId = "course_ai_applied", sectionTitle = "Module 1: Foundations",
-                title = "Machine Learning Paradigms & Neural Networks", contentType = "TEXT",
-                bodyMarkdown = "Distinguish supervised learning, unsupervised clustering, and reinforcement learning with real African fintech and agritech examples.",
-                codeSnippet = "", videoUrl = "", attachmentName = "AI_Foundations_Notes.pdf", durationMinutes = 20L, orderIndex = 1L, published = true
+                title = "Machine Learning Paradigms & Neural Networks", contentType = "VIDEO",
+                bodyMarkdown = """
+                    |1. Core Machine Learning Paradigms
+                    |• Supervised Learning: Trains models on labeled input-output pairs (e.g., predicting credit fraud or classifying student exam answers).
+                    |• Unsupervised Learning: Discovers hidden clusters or anomalies in unlabeled datasets.
+                    |• Reinforcement Learning: Learns optimal sequential actions via reward signals.
+                    |
+                    |2. Inside Deep Neural Networks & Transformers
+                    |Large Language Models (LLMs) tokenize text into vectors, use self-attention layers to weigh contextual relationships across long passages, and predict next tokens probabilistically.
+                """.trimMargin(),
+                codeSnippet = "ML Pipeline:\nRaw Data -> Clean & Split (Train/Val/Test) -> Train Model -> Evaluate Accuracy/F1 -> Monitor Drift",
+                videoUrl = "debels://video/course_ai_applied/les_ai_1",
+                attachmentName = "AI_Foundations_Notes.pdf", durationMinutes = 20L, orderIndex = 1L, published = true
             ),
             CourseLesson(
                 id = "les_ai_2", courseId = "course_ai_applied", sectionTitle = "Module 2: Prompt Engineering",
                 title = "Structured Prompting, Few-Shot & Verification", contentType = "CODE",
-                bodyMarkdown = "Write deterministic prompts specifying role, constraints, schema format, and factuality checks.",
-                codeSnippet = "Role: Senior Software Auditor\nTask: Review SQL query for injection risk\nOutput Format: JSON { riskLevel, fix }",
-                videoUrl = "", attachmentName = "Prompt_Engineering_Playbook.pdf", durationMinutes = 25L, orderIndex = 2L, published = true
+                bodyMarkdown = """
+                    |1. Anatomy of a Production Prompt
+                    |Reliable AI workflows specify: **Role** (domain persona), **Task** (clear objective), **Constraints** (boundaries & pass criteria), **Few-Shot Examples**, and **Output Format** (strict JSON schema).
+                    |
+                    |2. Grounding & Factuality
+                    |Never rely on unconstrained generation for financial totals, legal rules, or medical claims—ground prompts in retrieved verified context and validate schemas programmatically.
+                """.trimMargin(),
+                codeSnippet = "Role: Senior Software Auditor\nConstraints: Evaluate SQL safety only; verify parameterized inputs\nOutput JSON: { \"score\": 0-100, \"feedback\": \"string\" }",
+                videoUrl = "debels://video/course_ai_applied/les_ai_2",
+                attachmentName = "Prompt_Engineering_Playbook.pdf", durationMinutes = 25L, orderIndex = 2L, published = true
             ),
             CourseLesson(
                 id = "les_ai_3", courseId = "course_ai_applied", sectionTitle = "Module 3: Practical AI",
-                title = "Responsible AI Governance & Workflow Automation", contentType = "TEXT",
-                bodyMarkdown = "Address data privacy, bias mitigation, hallucination verification, and human-in-the-loop quality gates.",
-                codeSnippet = "", videoUrl = "", attachmentName = "AI_Ethics_Checklist.pdf", durationMinutes = 20L, orderIndex = 3L, published = true
+                title = "Responsible AI Governance & Workflow Automation", contentType = "VIDEO",
+                bodyMarkdown = """
+                    |1. Mitigating Hallucinations & Bias
+                    |Generative models can fabricate citations or code APIs when uncertain ("hallucinations"). Always pair AI assistance with automated unit tests, human-in-the-loop review, and bias audits.
+                    |
+                    |2. Data Privacy & NDPR Compliance
+                    |Never paste customer BVN/NIN numbers, private keys, or confidential payment slips into unapproved external public prompts.
+                """.trimMargin(),
+                codeSnippet = "Responsible AI Checklist:\n[x] PII redacted before inference\n[x] JSON output validated against schema\n[x] Human sign-off on high-stakes decisions",
+                videoUrl = "debels://video/course_ai_applied/les_ai_3",
+                attachmentName = "AI_Ethics_Checklist.pdf", durationMinutes = 20L, orderIndex = 3L, published = true
             )
         ),
         "course_cloud_postgres" to listOf(
             CourseLesson(
                 id = "les_db_1", courseId = "course_cloud_postgres", sectionTitle = "Module 1: SQL & Modeling",
-                title = "Relational Normalization, Constraints & Indexing", contentType = "CODE",
-                bodyMarkdown = "Design 3NF PostgreSQL schemas with foreign keys, unique constraints, and B-Tree indexes.",
-                codeSnippet = "CREATE TABLE enrollments (\n  id UUID PRIMARY KEY,\n  student_id UUID NOT NULL REFERENCES profiles(id),\n  course_id UUID NOT NULL REFERENCES courses(id),\n  UNIQUE (student_id, course_id)\n);",
-                videoUrl = "", attachmentName = "PostgreSQL_Schema_Guide.pdf", durationMinutes = 30L, orderIndex = 1L, published = true
+                title = "Relational Normalization, Constraints & Indexing", contentType = "VIDEO",
+                bodyMarkdown = """
+                    |1. Normalization (1NF -> 2NF -> 3NF)
+                    |Eliminate repeating groups and transitive dependencies so updates happen in one canonical table without anomalies.
+                    |
+                    |2. Enforcing Integrity with Composite UNIQUE Constraints
+                    |Prevent duplicate enrollments or duplicate certificate records at the database layer using composite `UNIQUE (student_id, course_id)` constraints and `FOREIGN KEY` references.
+                    |
+                    |3. B-Tree Query Indexing
+                    |Create indexes on frequently filtered columns (`email`, `verification_code`, `status`) and verify query plans with `EXPLAIN ANALYZE`.
+                """.trimMargin(),
+                codeSnippet = "CREATE TABLE certificates (\n  id UUID PRIMARY KEY,\n  student_id UUID NOT NULL REFERENCES profiles(id),\n  course_id UUID NOT NULL REFERENCES courses(id),\n  UNIQUE (student_id, course_id)\n);",
+                videoUrl = "debels://video/course_cloud_postgres/les_db_1",
+                attachmentName = "PostgreSQL_Schema_Guide.pdf", durationMinutes = 30L, orderIndex = 1L, published = true
             ),
             CourseLesson(
                 id = "les_db_2", courseId = "course_cloud_postgres", sectionTitle = "Module 2: Linux & Cloud",
                 title = "Linux Administration, Permissions & Systemd Services", contentType = "CODE",
-                bodyMarkdown = "Manage chmod/chown permissions, SSH key hardening, firewall rules (ufw), and automated backups.",
-                codeSnippet = "chmod 600 ~/.ssh/id_ed25519\nsudo ufw allow 443/tcp\nsudo systemctl status postgresql",
-                videoUrl = "", attachmentName = "Linux_Admin_QuickRef.pdf", durationMinutes = 30L, orderIndex = 2L, published = true
+                bodyMarkdown = """
+                    |1. File Permissions (`chmod` / `chown`)
+                    |Numeric modes represent Owner, Group, Others (Read=4, Write=2, Execute=1). `chmod 600` restricts private SSH keys strictly to read/write by the owner alone.
+                    |
+                    |2. Server Hardening & Firewalling (`ufw`)
+                    |Disable password SSH logins in favor of Ed25519 keys, close unused ports with `ufw`, and expose only required HTTPS (443) traffic.
+                    |
+                    |3. Automated Database Backups
+                    |Schedule encrypted `pg_dump` snapshots and regularly test restore drills.
+                """.trimMargin(),
+                codeSnippet = "chmod 600 ~/.ssh/id_ed25519\nsudo ufw allow 443/tcp\nsudo ufw enable\nsudo systemctl status postgresql",
+                videoUrl = "debels://video/course_cloud_postgres/les_db_2",
+                attachmentName = "Linux_Admin_QuickRef.pdf", durationMinutes = 30L, orderIndex = 2L, published = true
             ),
             CourseLesson(
                 id = "les_db_3", courseId = "course_cloud_postgres", sectionTitle = "Module 3: DevOps",
                 title = "Containers, CI/CD Pipelines & Cloud Monitoring", contentType = "LAB",
-                bodyMarkdown = "Package stateless services cleanly with multi-stage Dockerfiles and automated test gates.",
-                codeSnippet = "FROM node:20-alpine\nWORKDIR /app\nCOPY package*.json ./\nRUN npm ci --omit=dev",
-                videoUrl = "", attachmentName = "DevOps_Pipeline_Guide.pdf", durationMinutes = 30L, orderIndex = 3L, published = true
+                bodyMarkdown = """
+                    |1. Reproducible Builds with Docker
+                    |Multi-stage Dockerfiles separate heavy build SDKs from minimal non-root production runtime images, cutting attack surface and image size.
+                    |
+                    |2. Secret Hygiene & CI/CD Gates
+                    |Never commit `.env` files, keystores, or database passwords into Git repositories—inject them via encrypted CI/CD Secrets managers and fail pipelines if unit tests or linters fail.
+                """.trimMargin(),
+                codeSnippet = "FROM node:20-alpine\nWORKDIR /app\nCOPY package*.json ./\nRUN npm ci --omit=dev\nUSER node\nCMD [\"node\", \"server.js\"]",
+                videoUrl = "debels://video/course_cloud_postgres/les_db_3",
+                attachmentName = "DevOps_Pipeline_Guide.pdf", durationMinutes = 30L, orderIndex = 3L, published = true
             )
         )
     )
@@ -542,89 +789,96 @@ object DefaultCatalog {
         Examination(
             id = "exam_ict_office", courseId = "course_ict_office", instructorId = "inst_deborah",
             title = "ICT Fundamentals Certification Exam", durationMinutes = 25L,
-            passMarkPercent = 70L, maxAttempts = 3L, randomizeQuestions = true, randomizeOptions = true,
+            passMarkPercent = 70L, maxAttempts = 5L, randomizeQuestions = true, randomizeOptions = true,
             scheduledAtText = "On-Demand", published = true
         ),
         Examination(
             id = "exam_python_fullstack", courseId = "course_python_fullstack", instructorId = "inst_chidi",
             title = "Full-Stack Software Engineering Final Exam", durationMinutes = 40L,
-            passMarkPercent = 70L, maxAttempts = 3L, randomizeQuestions = true, randomizeOptions = true,
+            passMarkPercent = 70L, maxAttempts = 5L, randomizeQuestions = true, randomizeOptions = true,
             scheduledAtText = "On-Demand", published = true
         ),
         Examination(
             id = "exam_cyber_soc", courseId = "course_cyber_soc", instructorId = "inst_ibrahim",
             title = "Cybersecurity & SOC Analyst Certification Exam", durationMinutes = 45L,
-            passMarkPercent = 75L, maxAttempts = 3L, randomizeQuestions = true, randomizeOptions = true,
+            passMarkPercent = 75L, maxAttempts = 5L, randomizeQuestions = true, randomizeOptions = true,
             scheduledAtText = "On-Demand", published = true
         ),
         Examination(
             id = "exam_embedded_arduino", courseId = "course_embedded_arduino", instructorId = "inst_tunde",
             title = "Computer Engineering & Arduino Final Exam", durationMinutes = 35L,
-            passMarkPercent = 70L, maxAttempts = 3L, randomizeQuestions = true, randomizeOptions = true,
+            passMarkPercent = 70L, maxAttempts = 5L, randomizeQuestions = true, randomizeOptions = true,
             scheduledAtText = "On-Demand", published = true
         ),
         Examination(
             id = "exam_net_routing", courseId = "course_net_routing", instructorId = "inst_ibrahim",
             title = "Enterprise Networking & TCP/IP Final Exam", durationMinutes = 35L,
-            passMarkPercent = 70L, maxAttempts = 3L, randomizeQuestions = true, randomizeOptions = true,
+            passMarkPercent = 70L, maxAttempts = 5L, randomizeQuestions = true, randomizeOptions = true,
             scheduledAtText = "On-Demand", published = true
         ),
         Examination(
             id = "exam_ai_applied", courseId = "course_ai_applied", instructorId = "inst_amaka",
             title = "Applied AI & Prompt Engineering Final Exam", durationMinutes = 30L,
-            passMarkPercent = 70L, maxAttempts = 3L, randomizeQuestions = true, randomizeOptions = true,
+            passMarkPercent = 70L, maxAttempts = 5L, randomizeQuestions = true, randomizeOptions = true,
             scheduledAtText = "On-Demand", published = true
         ),
         Examination(
             id = "exam_cloud_postgres", courseId = "course_cloud_postgres", instructorId = "inst_chidi",
             title = "PostgreSQL & Cloud DevOps Professional Exam", durationMinutes = 45L,
-            passMarkPercent = 75L, maxAttempts = 3L, randomizeQuestions = true, randomizeOptions = true,
+            passMarkPercent = 75L, maxAttempts = 5L, randomizeQuestions = true, randomizeOptions = true,
             scheduledAtText = "On-Demand", published = true
         )
     )
 
     val questionsByExam: Map<String, List<ExamQuestion>> = mapOf(
         "exam_ict_office" to listOf(
-            ExamQuestion("q_ict_1", "exam_ict_office", "Which Excel function conditionally sums NGN amounts matching multiple criteria?", "MCQ", listOf("SUMIFS", "VLOOKUP", "CONCAT", "COUNT"), 0L, "", 25L, true),
-            ExamQuestion("q_ict_2", "exam_ict_office", "RAM retains all user files permanently after power is turned off.", "TRUE_FALSE", listOf("True", "False"), 1L, "", 25L, true),
-            ExamQuestion("q_ict_3", "exam_ict_office", "Which command flushes the local DNS resolver cache on Windows?", "MCQ", listOf("ipconfig /flushdns", "ping /clear", "netstat -r", "tasklist"), 0L, "", 25L, true),
-            ExamQuestion("q_ict_4", "exam_ict_office", "Briefly explain why primary keys are essential in a Microsoft Access table.", "SHORT_ANSWER", emptyList(), -1L, "uniquely identify records", 25L, true)
+            ExamQuestion("q_ict_1", "exam_ict_office", "Which Excel function conditionally sums NGN amounts matching multiple criteria?", "MCQ", listOf("SUMIFS", "VLOOKUP", "CONCAT", "COUNT"), 0L, "", 20L, true),
+            ExamQuestion("q_ict_2", "exam_ict_office", "RAM retains all user files permanently after power is turned off.", "TRUE_FALSE", listOf("True", "False"), 1L, "", 20L, true),
+            ExamQuestion("q_ict_3", "exam_ict_office", "Which command flushes the local DNS resolver cache on Windows?", "MCQ", listOf("ipconfig /flushdns", "ping /clear", "netstat -r", "tasklist"), 0L, "", 20L, true),
+            ExamQuestion("q_ict_4", "exam_ict_office", "Which Excel lookup function replaces VLOOKUP with left/right search and built-in fallback values?", "MCQ", listOf("XLOOKUP", "MID", "LEN", "ROUND"), 0L, "", 20L, true),
+            ExamQuestion("q_ict_5", "exam_ict_office", "Briefly explain why primary keys are essential in a Microsoft Access table.", "SHORT_ANSWER", emptyList(), -1L, "unique identify duplicate record", 20L, true)
         ),
         "exam_python_fullstack" to listOf(
-            ExamQuestion("q_py_1", "exam_python_fullstack", "Which HTTP status code indicates a resource was successfully created by a POST API?", "MCQ", listOf("201 Created", "401 Unauthorized", "304 Not Modified", "502 Bad Gateway"), 0L, "", 25L, true),
-            ExamQuestion("q_py_2", "exam_python_fullstack", "Untrusted student code should be executed directly on the production server for faster feedback.", "TRUE_FALSE", listOf("True", "False"), 1L, "", 25L, true),
-            ExamQuestion("q_py_3", "exam_python_fullstack", "In React, which hook manages local component state?", "MCQ", listOf("useState", "useSql", "useRouter", "useCss"), 0L, "", 25L, true),
-            ExamQuestion("q_py_4", "exam_python_fullstack", "Explain how server-side payment receipt verification protects an LMS from client tampering.", "SHORT_ANSWER", emptyList(), -1L, "verification admin server security", 25L, true)
+            ExamQuestion("q_py_1", "exam_python_fullstack", "Which HTTP status code indicates a resource was successfully created by a POST API?", "MCQ", listOf("201 Created", "401 Unauthorized", "304 Not Modified", "502 Bad Gateway"), 0L, "", 20L, true),
+            ExamQuestion("q_py_2", "exam_python_fullstack", "Untrusted student code should be executed directly on the production server for faster feedback.", "TRUE_FALSE", listOf("True", "False"), 1L, "", 20L, true),
+            ExamQuestion("q_py_3", "exam_python_fullstack", "In React, which hook manages local component state?", "MCQ", listOf("useState", "useSql", "useRouter", "useCss"), 0L, "", 20L, true),
+            ExamQuestion("q_py_4", "exam_python_fullstack", "Which CSS layout module is specifically designed for two-dimensional rows and columns?", "MCQ", listOf("CSS Grid", "Float Left", "Line-Height", "Z-Index"), 0L, "", 20L, true),
+            ExamQuestion("q_py_5", "exam_python_fullstack", "Explain how server-side payment receipt verification protects an LMS from client tampering.", "SHORT_ANSWER", emptyList(), -1L, "verification admin server security trust", 20L, true)
         ),
         "exam_cyber_soc" to listOf(
-            ExamQuestion("q_sec_1", "exam_cyber_soc", "What is the strongest defense against SQL Injection in database queries?", "MCQ", listOf("Parameterized queries / prepared statements", "Hiding table names in HTML", "Disabling HTTPS", "Client-side alerts"), 0L, "", 25L, true),
-            ExamQuestion("q_sec_2", "exam_cyber_soc", "SHA-256 hashing is used in digital forensics to verify evidence integrity.", "TRUE_FALSE", listOf("True", "False"), 0L, "", 25L, true),
-            ExamQuestion("q_sec_3", "exam_cyber_soc", "Which security model enforces granting users only the minimum access required for their role?", "MCQ", listOf("Principle of Least Privilege", "Security by Obscurity", "Open Relay", "Default Permit"), 0L, "", 25L, true),
-            ExamQuestion("q_sec_4", "exam_cyber_soc", "Why must cybersecurity practical labs run strictly in isolated, authorized environments?", "SHORT_ANSWER", emptyList(), -1L, "prevent unauthorized access damage", 25L, true)
+            ExamQuestion("q_sec_1", "exam_cyber_soc", "What is the strongest defense against SQL Injection in database queries?", "MCQ", listOf("Parameterized queries / prepared statements", "Hiding table names in HTML", "Disabling HTTPS", "Client-side alerts"), 0L, "", 20L, true),
+            ExamQuestion("q_sec_2", "exam_cyber_soc", "SHA-256 hashing is used in digital forensics to verify evidence integrity.", "TRUE_FALSE", listOf("True", "False"), 0L, "", 20L, true),
+            ExamQuestion("q_sec_3", "exam_cyber_soc", "Which security model enforces granting users only the minimum access required for their role?", "MCQ", listOf("Principle of Least Privilege", "Security by Obscurity", "Open Relay", "Default Permit"), 0L, "", 20L, true),
+            ExamQuestion("q_sec_4", "exam_cyber_soc", "Which pillar of the CIA triad protects sensitive data from unauthorized disclosure?", "MCQ", listOf("Confidentiality", "Availability", "Latency", "Compression"), 0L, "", 20L, true),
+            ExamQuestion("q_sec_5", "exam_cyber_soc", "Why must cybersecurity practical labs run strictly in isolated, authorized environments?", "SHORT_ANSWER", emptyList(), -1L, "prevent unauthorized access damage legal sandbox", 20L, true)
         ),
         "exam_embedded_arduino" to listOf(
-            ExamQuestion("q_eng_1", "exam_embedded_arduino", "According to Ohm's Law, what resistance limits current to 15mA across a 3V drop?", "MCQ", listOf("200 Ohms", "45 Ohms", "4500 Ohms", "5 Ohms"), 0L, "", 25L, true),
-            ExamQuestion("q_eng_2", "exam_embedded_arduino", "PWM stands for Pulse Width Modulation and simulates analog output levels on digital pins.", "TRUE_FALSE", listOf("True", "False"), 0L, "", 25L, true),
-            ExamQuestion("q_eng_3", "exam_embedded_arduino", "Which tool prevents static electricity damage during motherboard servicing?", "MCQ", listOf("ESD wrist strap", "Soldering flux", "Wire stripper", "Optical mouse"), 0L, "", 25L, true),
-            ExamQuestion("q_eng_4", "exam_embedded_arduino", "Name two standard DC voltage rails checked on an ATX power supply.", "SHORT_ANSWER", emptyList(), -1L, "12V 5V 3.3V", 25L, true)
+            ExamQuestion("q_eng_1", "exam_embedded_arduino", "According to Ohm's Law, what resistance limits current to 15mA across a 3V drop?", "MCQ", listOf("200 Ohms", "45 Ohms", "4500 Ohms", "5 Ohms"), 0L, "", 20L, true),
+            ExamQuestion("q_eng_2", "exam_embedded_arduino", "PWM stands for Pulse Width Modulation and simulates analog output levels on digital pins.", "TRUE_FALSE", listOf("True", "False"), 0L, "", 20L, true),
+            ExamQuestion("q_eng_3", "exam_embedded_arduino", "Which tool prevents static electricity damage during motherboard servicing?", "MCQ", listOf("ESD wrist strap", "Soldering flux", "Wire stripper", "Optical mouse"), 0L, "", 20L, true),
+            ExamQuestion("q_eng_4", "exam_embedded_arduino", "Which logic gate outputs HIGH only when ALL inputs are HIGH?", "MCQ", listOf("AND", "OR", "XOR", "NAND"), 0L, "", 20L, true),
+            ExamQuestion("q_eng_5", "exam_embedded_arduino", "Name two standard DC voltage rails checked on an ATX power supply.", "SHORT_ANSWER", emptyList(), -1L, "12V 5V 3.3V", 20L, true)
         ),
         "exam_net_routing" to listOf(
-            ExamQuestion("q_net_1", "exam_net_routing", "How many usable host IP addresses are available in a /26 IPv4 subnet?", "MCQ", listOf("62", "64", "126", "30"), 0L, "", 25L, true),
-            ExamQuestion("q_net_2", "exam_net_routing", "A switch operates primarily at Layer 2 (Data Link) using MAC addresses.", "TRUE_FALSE", listOf("True", "False"), 0L, "", 25L, true),
-            ExamQuestion("q_net_3", "exam_net_routing", "Which protocol translates human-readable domain names into IP addresses?", "MCQ", listOf("DNS", "ARP", "ICMP", "SMTP"), 0L, "", 25L, true),
-            ExamQuestion("q_net_4", "exam_net_routing", "Describe one security advantage of segmenting guest Wi-Fi into a separate VLAN.", "SHORT_ANSWER", emptyList(), -1L, "isolates traffic broadcast", 25L, true)
+            ExamQuestion("q_net_1", "exam_net_routing", "How many usable host IP addresses are available in a /26 IPv4 subnet?", "MCQ", listOf("62", "64", "126", "30"), 0L, "", 20L, true),
+            ExamQuestion("q_net_2", "exam_net_routing", "A switch operates primarily at Layer 2 (Data Link) using MAC addresses.", "TRUE_FALSE", listOf("True", "False"), 0L, "", 20L, true),
+            ExamQuestion("q_net_3", "exam_net_routing", "Which protocol translates human-readable domain names into IP addresses?", "MCQ", listOf("DNS", "ARP", "ICMP", "SMTP"), 0L, "", 20L, true),
+            ExamQuestion("q_net_4", "exam_net_routing", "What is the subnet mask corresponding to CIDR notation /25?", "MCQ", listOf("255.255.255.128", "255.255.255.0", "255.255.255.192", "255.255.254.0"), 0L, "", 20L, true),
+            ExamQuestion("q_net_5", "exam_net_routing", "Describe one security advantage of segmenting guest Wi-Fi into a separate VLAN.", "SHORT_ANSWER", emptyList(), -1L, "isolate traffic broadcast segment lateral", 20L, true)
         ),
         "exam_ai_applied" to listOf(
-            ExamQuestion("q_ai_1", "exam_ai_applied", "Which learning paradigm trains models on labeled input-output pairs?", "MCQ", listOf("Supervised Learning", "Unsupervised Clustering", "Static Hashing", "Packet Switching"), 0L, "", 25L, true),
-            ExamQuestion("q_ai_2", "exam_ai_applied", "Providing clear output schemas and few-shot examples improves LLM response consistency.", "TRUE_FALSE", listOf("True", "False"), 0L, "", 25L, true),
-            ExamQuestion("q_ai_3", "exam_ai_applied", "What is a major risk when deploying unverified generative AI outputs in legal or medical workflows?", "MCQ", listOf("Hallucinations / fabricated facts", "Faster CPU clock", "Lower RAM usage", "Static IP exhaustion"), 0L, "", 25L, true),
-            ExamQuestion("q_ai_4", "exam_ai_applied", "List two key elements of an effective structured prompt.", "SHORT_ANSWER", emptyList(), -1L, "role constraints format", 25L, true)
+            ExamQuestion("q_ai_1", "exam_ai_applied", "Which learning paradigm trains models on labeled input-output pairs?", "MCQ", listOf("Supervised Learning", "Unsupervised Clustering", "Static Hashing", "Packet Switching"), 0L, "", 20L, true),
+            ExamQuestion("q_ai_2", "exam_ai_applied", "Providing clear output schemas and few-shot examples improves LLM response consistency.", "TRUE_FALSE", listOf("True", "False"), 0L, "", 20L, true),
+            ExamQuestion("q_ai_3", "exam_ai_applied", "What is a major risk when deploying unverified generative AI outputs in legal or medical workflows?", "MCQ", listOf("Hallucinations / fabricated facts", "Faster CPU clock", "Lower RAM usage", "Static IP exhaustion"), 0L, "", 20L, true),
+            ExamQuestion("q_ai_4", "exam_ai_applied", "Why should customer BVN/NIN numbers be redacted before sending prompts to external AI APIs?", "MCQ", listOf("To protect privacy and NDPR compliance", "To increase GPU temperature", "To slow tokenization", "To remove JSON keys"), 0L, "", 20L, true),
+            ExamQuestion("q_ai_5", "exam_ai_applied", "List two key elements of an effective structured prompt.", "SHORT_ANSWER", emptyList(), -1L, "role constraints format example context", 20L, true)
         ),
         "exam_cloud_postgres" to listOf(
-            ExamQuestion("q_db_1", "exam_cloud_postgres", "Which SQL constraint ensures no duplicate certificate is issued for the same student and course?", "MCQ", listOf("Composite UNIQUE constraint", "ORDER BY clause", "LEFT JOIN", "TRUNCATE"), 0L, "", 25L, true),
-            ExamQuestion("q_db_2", "exam_cloud_postgres", "chmod 600 grants read and write permissions exclusively to the file owner.", "TRUE_FALSE", listOf("True", "False"), 0L, "", 25L, true),
-            ExamQuestion("q_db_3", "exam_cloud_postgres", "Which Linux firewall tool simplifies managing allowed TCP/UDP ports on Ubuntu servers?", "MCQ", listOf("ufw", "lsblk", "grep", "tar"), 0L, "", 25L, true),
-            ExamQuestion("q_db_4", "exam_cloud_postgres", "Why should database secrets never be committed to Git repositories?", "SHORT_ANSWER", emptyList(), -1L, "credential leak unauthorized access", 25L, true)
+            ExamQuestion("q_db_1", "exam_cloud_postgres", "Which SQL constraint ensures no duplicate certificate is issued for the same student and course?", "MCQ", listOf("Composite UNIQUE constraint", "ORDER BY clause", "LEFT JOIN", "TRUNCATE"), 0L, "", 20L, true),
+            ExamQuestion("q_db_2", "exam_cloud_postgres", "chmod 600 grants read and write permissions exclusively to the file owner.", "TRUE_FALSE", listOf("True", "False"), 0L, "", 20L, true),
+            ExamQuestion("q_db_3", "exam_cloud_postgres", "Which Linux firewall tool simplifies managing allowed TCP/UDP ports on Ubuntu servers?", "MCQ", listOf("ufw", "lsblk", "grep", "tar"), 0L, "", 20L, true),
+            ExamQuestion("q_db_4", "exam_cloud_postgres", "Why do multi-stage Dockerfiles improve production container security?", "MCQ", listOf("They exclude build SDKs and run smaller minimal images", "They expose SSH root logins", "They disable HTTPS", "They bypass database foreign keys"), 0L, "", 20L, true),
+            ExamQuestion("q_db_5", "exam_cloud_postgres", "Why should database secrets never be committed to Git repositories?", "SHORT_ANSWER", emptyList(), -1L, "credential leak unauthorized access security", 20L, true)
         )
     )
 

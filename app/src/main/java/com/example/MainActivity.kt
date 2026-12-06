@@ -61,6 +61,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -94,8 +95,10 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.auth.AuthScreen
 import com.example.auth.FirebaseSafety
+import com.example.auth.LocalAuthManager
 import com.example.auth.attemptAutoSignIn
 import com.example.auth.signOutUser
+import com.example.data.local.LocalLmsStore
 import com.example.data.local.PreferencesRepository
 import com.example.data.model.Course
 import com.example.data.model.UserRole
@@ -337,6 +340,8 @@ fun AppContent(prefsRepo: PreferencesRepository) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+    val localAuth = remember(context) { LocalAuthManager(context) }
+    val localStore = remember(context) { LocalLmsStore(context) }
 
     var releaseInfo by remember { mutableStateOf<com.example.util.ReleaseInfo?>(null) }
     var showUpdateDialog by remember { mutableStateOf(false) }
@@ -360,7 +365,7 @@ fun AppContent(prefsRepo: PreferencesRepository) {
         )
     }
 
-    var localAuthEmail by remember { mutableStateOf<String?>(null) }
+    var localAuthEmail by remember { mutableStateOf(localAuth.getActiveSessionEmail()) }
     val firebaseAvailable = remember(context) { FirebaseSafety.isFirebaseAvailable(context) }
     val firebaseAuth = remember(context) { FirebaseSafety.safeAuth(context) }
     var currentUser by remember { mutableStateOf(firebaseAuth?.currentUser) }
@@ -372,9 +377,16 @@ fun AppContent(prefsRepo: PreferencesRepository) {
         } else {
             val listener = FirebaseAuth.AuthStateListener { auth ->
                 currentUser = auth.currentUser
-                if (auth.currentUser != null) {
+                val fbEmail = auth.currentUser?.email?.takeIf { it.isNotBlank() }
+                if (auth.currentUser != null && fbEmail != null) {
                     isGuestExploreMode = false
-                    localAuthEmail = auth.currentUser?.email
+                    localAuth.syncExternalAccount(
+                        email = fbEmail,
+                        fullName = auth.currentUser?.displayName,
+                        passwordIfKnown = null,
+                        preferredUid = auth.currentUser?.uid
+                    )
+                    localAuthEmail = fbEmail
                 }
             }
             firebaseAuth.addAuthStateListener(listener)
@@ -383,13 +395,16 @@ fun AppContent(prefsRepo: PreferencesRepository) {
     }
 
     LaunchedEffect(firebaseAuth) {
-        if (firebaseAuth != null && currentUser == null) {
+        if (firebaseAuth != null && currentUser == null && localAuthEmail == null) {
             attemptAutoSignIn(
                 context = context,
                 credentialManager = credentialManager,
                 onAuthSuccess = {
                     currentUser = firebaseAuth.currentUser
-                    localAuthEmail = firebaseAuth.currentUser?.email
+                    val fbEmail = firebaseAuth.currentUser?.email?.takeIf { it.isNotBlank() }
+                    if (fbEmail != null) {
+                        localAuthEmail = fbEmail
+                    }
                 },
                 onUnauthenticated = {},
                 scope = scope
@@ -398,7 +413,8 @@ fun AppContent(prefsRepo: PreferencesRepository) {
     }
 
     val user = currentUser
-    val isLogged = user != null || localAuthEmail != null
+    val activeEmail = user?.email?.takeIf { it.isNotBlank() } ?: localAuthEmail
+    val isLogged = user != null || !activeEmail.isNullOrBlank()
     val isDarkMode by prefsRepo.isDarkMode.collectAsStateWithLifecycle(initialValue = false)
 
     if (!isLogged) {
@@ -414,53 +430,56 @@ fun AppContent(prefsRepo: PreferencesRepository) {
             AuthScreen(
                 firebaseAvailable = firebaseAvailable,
                 onAuthSuccess = { email ->
-                    localAuthEmail = email.ifBlank { "debelstutorials@gmail.com" }
+                    val normalized = LocalAuthManager.normalizeEmail(email).ifBlank {
+                        LocalAuthManager.SUPER_ADMIN_EMAIL
+                    }
+                    localAuth.setActiveSessionEmail(normalized)
+                    localAuthEmail = normalized
+                    isGuestExploreMode = false
                 },
                 onExploreAsGuest = { isGuestExploreMode = true }
             )
         }
     } else {
-        val uid = user?.uid ?: "local_${(user?.email ?: localAuthEmail ?: "scholar").hashCode()}"
+        val resolvedEmail = activeEmail ?: "scholar@debelsacademy.com"
+        val uid = user?.uid ?: LocalAuthManager.deterministicUid(resolvedEmail)
+        val displayName = user?.displayName?.takeIf { it.isNotBlank() }
+            ?: localAuth.getAccount(resolvedEmail)?.fullName
+            ?: LocalAuthManager.defaultDisplayName(resolvedEmail)
         val databaseId = context.getString(R.string.firestore_database_id)
         val db = remember(uid, databaseId) { FirebaseSafety.safeFirestore(context, databaseId) }
-        if (db == null || firebaseAuth == null) {
-            GuestCatalogShell(
-                isDarkMode = isDarkMode,
-                firebaseAvailable = false,
-                onToggleDarkMode = { enabled -> scope.launch { prefsRepo.setDarkMode(enabled) } },
-                onRequestSignIn = {
-                    currentUser = null
-                    localAuthEmail = null
+
+        key(uid) {
+            val viewModel: AcademyViewModel = viewModel(
+                key = uid,
+                factory = viewModelFactory {
+                    initializer {
+                        val app = checkNotNull(this[APPLICATION_KEY])
+                        val appDbId = app.getString(R.string.firestore_database_id)
+                        val firestoreDb = FirebaseSafety.safeFirestore(app, appDbId) ?: db
+                        AcademyViewModel(
+                            academyRepo = if (firestoreDb != null && firebaseAuth != null) AcademyRepository(firestoreDb, firebaseAuth) else null,
+                            adminRepo = if (firestoreDb != null && firebaseAuth != null) AdminRepository(firestoreDb, firebaseAuth) else null,
+                            prefsRepo = prefsRepo,
+                            localStore = localStore,
+                            localAuth = localAuth,
+                            currentUserId = uid,
+                            currentUserEmail = resolvedEmail,
+                            currentUserDisplayName = displayName,
+                            firebaseAuth = firebaseAuth
+                        )
+                    }
                 }
             )
-        } else {
-            key(uid) {
-                val viewModel: AcademyViewModel = viewModel(
-                    key = uid,
-                    factory = viewModelFactory {
-                        initializer {
-                            val app = checkNotNull(this[APPLICATION_KEY])
-                            val appDbId = app.getString(R.string.firestore_database_id)
-                            val firestoreDb = requireNotNull(FirebaseSafety.safeFirestore(app, appDbId))
-                            AcademyViewModel(
-                                academyRepo = AcademyRepository(firestoreDb, firebaseAuth),
-                                adminRepo = AdminRepository(firestoreDb, firebaseAuth),
-                                prefsRepo = prefsRepo,
-                                currentUserId = uid
-                            )
-                        }
+            AuthenticatedAcademyShell(
+                viewModel = viewModel,
+                onSignOut = {
+                    signOutUser(credentialManager, scope, context) {
+                        currentUser = null
+                        localAuthEmail = null
                     }
-                )
-                AuthenticatedAcademyShell(
-                    viewModel = viewModel,
-                    onSignOut = {
-                        signOutUser(credentialManager, scope, context) {
-                            currentUser = null
-                            localAuthEmail = null
-                        }
-                    }
-                )
-            }
+                }
+            )
         }
     }
 }
@@ -491,9 +510,9 @@ private fun GuestCatalogShell(
     fun promptAuth(actionLabel: String) {
         scope.launch {
             val msg = if (firebaseAvailable) {
-                "Sign in with Google to $actionLabel."
+                "Sign in with Google or Email & Password to $actionLabel."
             } else {
-                "Add google-services.json (GOOGLE_SERVICES_JSON secret) to enable Google Sign-In & cloud sync to $actionLabel."
+                "Sign in or register an account to $actionLabel."
             }
             snackbarHostState.showSnackbar(msg)
         }
@@ -567,8 +586,31 @@ private fun AuthenticatedAcademyShell(
     val verifySearched by viewModel.verifySearched.collectAsStateWithLifecycle()
     val bankPaymentModal by viewModel.bankPaymentModal.collectAsStateWithLifecycle()
 
-    var activeDestination by remember { mutableStateOf(AppDestination.EXPLORE) }
+    var userNavigatedManually by remember(viewModel.currentUserId) { mutableStateOf(false) }
+    var lastAutoRoutedRole by remember(viewModel.currentUserId) { mutableStateOf<UserRole?>(null) }
+    var activeDestination by remember(viewModel.currentUserId) {
+        mutableStateOf(
+            when (state.role) {
+                UserRole.SUPER_ADMIN, UserRole.ADMIN -> AppDestination.ADMIN
+                UserRole.INSTRUCTOR -> AppDestination.INSTRUCTOR
+                UserRole.STUDENT -> AppDestination.STUDENT
+            }
+        )
+    }
+
+    LaunchedEffect(viewModel.currentUserId, state.role) {
+        if (!userNavigatedManually && lastAutoRoutedRole != state.role) {
+            activeDestination = when (state.role) {
+                UserRole.SUPER_ADMIN, UserRole.ADMIN -> AppDestination.ADMIN
+                UserRole.INSTRUCTOR -> AppDestination.INSTRUCTOR
+                UserRole.STUDENT -> AppDestination.STUDENT
+            }
+            lastAutoRoutedRole = state.role
+        }
+    }
+
     var activeCourseWorkspace by remember { mutableStateOf<Course?>(null) }
+    var activeWorkspaceInitialTab by remember { mutableIntStateOf(0) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(state.bannerMessage, state.errorMessage) {
@@ -592,6 +634,7 @@ private fun AuthenticatedAcademyShell(
             course = activeCourseWorkspace!!,
             state = state,
             viewModel = viewModel,
+            initialTab = activeWorkspaceInitialTab,
             onBack = { activeCourseWorkspace = null }
         )
     } else {
@@ -647,7 +690,10 @@ private fun AuthenticatedAcademyShell(
                             availableDestinations.forEach { dest ->
                                 NavigationBarItem(
                                     selected = activeDestination == dest,
-                                    onClick = { activeDestination = dest },
+                                    onClick = {
+                                        userNavigatedManually = true
+                                        activeDestination = dest
+                                    },
                                     icon = { Icon(dest.icon, contentDescription = dest.label) },
                                     label = { Text(dest.label) },
                                     modifier = Modifier.testTag("nav_${dest.name.lowercase()}")
@@ -663,7 +709,10 @@ private fun AuthenticatedAcademyShell(
                             availableDestinations.forEach { dest ->
                                 NavigationRailItem(
                                     selected = activeDestination == dest,
-                                    onClick = { activeDestination = dest },
+                                    onClick = {
+                                        userNavigatedManually = true
+                                        activeDestination = dest
+                                    },
                                     icon = { Icon(dest.icon, contentDescription = dest.label) },
                                     label = { Text(dest.label) },
                                     modifier = Modifier.testTag("rail_${dest.name.lowercase()}")
@@ -678,15 +727,23 @@ private fun AuthenticatedAcademyShell(
                                 state = state,
                                 verifiedCert = verifiedCert,
                                 verifySearched = verifySearched,
-                                onOpenCourse = { activeCourseWorkspace = it },
+                                onOpenCourse = {
+                                    activeWorkspaceInitialTab = 0
+                                    activeCourseWorkspace = it
+                                },
                                 onEnrollCourse = { c -> viewModel.enrollInCourse(c, c.lessonCount.toInt()) },
                                 onVerifyCertificate = { viewModel.verifyCertificate(it) },
                                 onSubmitContact = { s, m -> viewModel.submitContactInquiry(s, m) }
                             )
                             AppDestination.STUDENT -> StudentDashboardScreen(
                                 state = state,
-                                onOpenCourse = { activeCourseWorkspace = it },
+                                onOpenCourseAtTab = { c, tab ->
+                                    activeWorkspaceInitialTab = tab
+                                    activeCourseWorkspace = c
+                                },
+                                onEnrollCourse = { c -> viewModel.enrollInCourse(c, c.lessonCount.toInt()) },
                                 onOpenCertificationCheckout = { c, enr -> viewModel.openCertificationCheckout(c, enr) },
+                                onOpenUploadReceipt = { preselected -> viewModel.openGeneralPaymentModal(preselected) },
                                 onResubmitReceipt = { p -> viewModel.openReceiptResubmitModal(p) },
                                 onIssueFromVerifiedPayment = { p -> viewModel.issueCertificateFromVerifiedPayment(p) },
                                 onUpdateProfile = { n, p, c, b, u, e -> viewModel.updateProfile(n, p, c, b, u, e) },
@@ -697,11 +754,17 @@ private fun AuthenticatedAcademyShell(
                                 onCreateCourse = { a, t, s, l, h, p, tier -> viewModel.createCourse(a, t, s, l, h, p, tier) },
                                 onGradeLab = { id, sc, fb -> viewModel.gradeLabSubmission(id, sc, fb) },
                                 onGradeExam = { id, sc, fb -> viewModel.gradeExamAttempt(id, sc, fb) },
-                                onOpenCourse = { activeCourseWorkspace = it }
+                                onOpenCourse = {
+                                    activeWorkspaceInitialTab = 0
+                                    activeCourseWorkspace = it
+                                }
                             )
                             AppDestination.ADMIN -> SuperAdminPortalScreen(
                                 state = state,
                                 onSeedCatalog = { viewModel.seedCatalogNow() },
+                                onChangeAdminPassword = { cur, np, cp, cb ->
+                                    viewModel.changeSuperAdminPassword(cur, np, cp, cb)
+                                },
                                 onUpdateUserRole = { u, r, st -> viewModel.updateUserRoleAndStatus(u, r, st) },
                                 onCreateAcademy = { c, t, d, tp -> viewModel.createAcademy(c, t, d, tp) },
                                 onCreateCourse = { a, t, s, l, h, p, tier -> viewModel.createCourse(a, t, s, l, h, p, tier) },
@@ -720,6 +783,8 @@ private fun AuthenticatedAcademyShell(
     BankTransferCheckoutDialog(
         state = bankPaymentModal,
         defaultPayerName = state.profile?.fullName.orEmpty(),
+        courses = state.courses,
+        onSelectCourseAndTier = { course, tier -> viewModel.selectModalCourseAndTier(course, tier) },
         onDismiss = { viewModel.closeBankPaymentModal() },
         onSubmitReceipt = { channel, payerName, payerBank, transferRef, fileName, base64 ->
             viewModel.submitBankPaymentReceipt(

@@ -28,11 +28,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -41,13 +44,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.tasks.await
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -89,6 +88,12 @@ private enum class AdminModule(val label: String) {
 fun SuperAdminPortalScreen(
     state: AcademyDashboardState,
     onSeedCatalog: () -> Unit,
+    onChangeAdminPassword: (
+        currentPassword: String,
+        newPassword: String,
+        confirmPassword: String,
+        onResult: (Boolean, String) -> Unit
+    ) -> Unit,
     onUpdateUserRole: (UserProfile, String, String) -> Unit,
     onCreateAcademy: (String, String, String, String) -> Unit,
     onCreateCourse: (Academy, String, String, String, Long, Long, String) -> Unit,
@@ -117,7 +122,7 @@ fun SuperAdminPortalScreen(
             }
 
             when (activeModule) {
-                AdminModule.OVERVIEW -> AdminOverviewTab(state, isNarrow, onSeedCatalog)
+                AdminModule.OVERVIEW -> AdminOverviewTab(state, isNarrow, onSeedCatalog, onChangeAdminPassword)
                 AdminModule.USERS -> AdminUsersTab(state, onUpdateUserRole)
                 AdminModule.ACADEMIES -> AdminAcademiesCoursesTab(state, onCreateAcademy, onCreateCourse)
                 AdminModule.CERTIFICATES -> AdminCertificatesTab(state, onUpdateCertStatus)
@@ -130,14 +135,36 @@ fun SuperAdminPortalScreen(
 }
 
 @Composable
-private fun AdminOverviewTab(state: AcademyDashboardState, isNarrow: Boolean, onSeedCatalog: () -> Unit) {
+private fun AdminOverviewTab(
+    state: AcademyDashboardState,
+    isNarrow: Boolean,
+    onSeedCatalog: () -> Unit,
+    onChangeAdminPassword: (String, String, String, (Boolean, String) -> Unit) -> Unit
+) {
     val totalRevenue = state.adminPayments.filter { it.status == "VERIFIED" }.sumOf { it.amountNgn }
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.AdminPanelSettings, contentDescription = null, tint = ElectricBlue)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("${state.role.name} Control Center", style = MaterialTheme.typography.headlineMedium)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Default.AdminPanelSettings, contentDescription = null, tint = ElectricBlue)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column {
+                        Text("${state.role.name} Control Center", style = MaterialTheme.typography.headlineMedium)
+                        Text(
+                            text = "${state.profile?.email?.ifBlank { "debelstutorials@gmail.com" } ?: "debelstutorials@gmail.com"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                StatusBadge(
+                    text = if (state.isCloudSynced) "CLOUD + LOCAL" else "LOCAL SECURE",
+                    color = if (state.isCloudSynced) EmeraldVerified else ElectricBlue
+                )
             }
         }
         item {
@@ -178,51 +205,82 @@ private fun AdminOverviewTab(state: AcademyDashboardState, isNarrow: Boolean, on
             ) {
                 Icon(Icons.Default.Sync, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Sync / Initialize Default Academies A–G in Firestore")
+                Text("Sync / Initialize Default Academies A–G")
             }
         }
         item {
+            var currentPassword by remember { mutableStateOf("") }
             var newPassword by remember { mutableStateOf("") }
+            var confirmPassword by remember { mutableStateOf("") }
+            var showPasswords by remember { mutableStateOf(false) }
             var passwordStatus by remember { mutableStateOf<String?>(null) }
-            val scope = rememberCoroutineScope()
+            var isPasswordSuccess by remember { mutableStateOf(false) }
+
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Super Admin Security & Password Management", style = MaterialTheme.typography.titleMedium)
-                    Text("Change password for debelstutorials@gmail.com", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        "Update the Super Admin login password for debelstutorials@gmail.com to your private password (minimum 6 characters).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = currentPassword,
+                        onValueChange = { currentPassword = it },
+                        label = { Text("Current Password") },
+                        singleLine = true,
+                        visualTransformation = if (showPasswords) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showPasswords = !showPasswords }) {
+                                Icon(
+                                    imageVector = if (showPasswords) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (showPasswords) "Hide passwords" else "Show passwords"
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("admin_current_password_input")
+                    )
                     OutlinedTextField(
                         value = newPassword,
                         onValueChange = { newPassword = it },
-                        label = { Text("New Real Password") },
+                        label = { Text("New Real Password (min 6 chars)") },
                         singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth()
+                        visualTransformation = if (showPasswords) VisualTransformation.None else PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth().testTag("admin_new_password_input")
+                    )
+                    OutlinedTextField(
+                        value = confirmPassword,
+                        onValueChange = { confirmPassword = it },
+                        label = { Text("Confirm New Password") },
+                        singleLine = true,
+                        visualTransformation = if (showPasswords) VisualTransformation.None else PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth().testTag("admin_confirm_password_input")
                     )
                     Button(
                         onClick = {
-                            val user = Firebase.auth.currentUser
-                            if (user != null) {
-                                scope.launch {
-                                    try {
-                                        user.updatePassword(newPassword).await()
-                                        passwordStatus = "Password successfully updated!"
-                                        newPassword = ""
-                                    } catch (e: Exception) {
-                                        passwordStatus = "Failed to update password: ${e.localizedMessage}"
-                                    }
+                            onChangeAdminPassword(currentPassword, newPassword, confirmPassword) { ok, msg ->
+                                isPasswordSuccess = ok
+                                passwordStatus = msg
+                                if (ok) {
+                                    currentPassword = ""
+                                    newPassword = ""
+                                    confirmPassword = ""
                                 }
-                            } else {
-                                passwordStatus = "No active user session found."
                             }
                         },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().testTag("admin_update_password_button")
                     ) {
                         Text("Update Super Admin Password")
                     }
                     if (!passwordStatus.isNullOrBlank()) {
-                        Text(passwordStatus!!, style = MaterialTheme.typography.bodySmall, color = EmeraldVerified)
+                        Text(
+                            text = passwordStatus!!,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isPasswordSuccess) EmeraldVerified else CrimsonAlert
+                        )
                     }
                 }
             }

@@ -2,6 +2,8 @@ package com.example.auth
 
 import android.app.Activity
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.util.Log
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,6 +33,8 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -43,6 +47,19 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+
+fun isInternetAvailable(context: Context): Boolean {
+    return try {
+        val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return true
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    } catch (_: Throwable) {
+        true
+    }
+}
 
 fun attemptAutoSignIn(
     context: Context,
@@ -61,7 +78,7 @@ fun attemptAutoSignIn(
         return
     }
     val clientId = resolveDefaultWebClientId(context)
-    if (clientId == null) {
+    if (clientId == null || !isInternetAvailable(context)) {
         onUnauthenticated()
         return
     }
@@ -76,11 +93,26 @@ fun attemptAutoSignIn(
 
     scope.launch {
         try {
-            val cred = credentialManager.getCredential(context, request).credential
+            val activity = context as? Activity ?: run {
+                onUnauthenticated()
+                return@launch
+            }
+            val cred = credentialManager.getCredential(activity, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
                 auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
-                onAuthSuccess()
+                val user = auth.currentUser
+                if (user?.email != null) {
+                    LocalAuthManager(context).syncExternalAccount(
+                        email = user.email!!,
+                        fullName = user.displayName,
+                        passwordIfKnown = null,
+                        preferredUid = user.uid
+                    )
+                    onAuthSuccess()
+                } else {
+                    onUnauthenticated()
+                }
             } else {
                 onUnauthenticated()
             }
@@ -104,6 +136,7 @@ fun GoogleSignInButton(
 
     Button(
         onClick = {
+            if (isLoading) return@Button
             isLoading = true
             onGoogleSignInClicked(
                 context = context,
@@ -136,6 +169,8 @@ fun GoogleSignInButton(
                 color = MaterialTheme.colorScheme.onPrimary,
                 strokeWidth = 2.dp
             )
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(text = "Connecting Google...", style = MaterialTheme.typography.titleMedium)
         } else {
             Icon(Icons.Default.Login, contentDescription = null, modifier = Modifier.size(20.dp))
             Spacer(modifier = Modifier.width(10.dp))
@@ -155,34 +190,71 @@ fun onGoogleSignInClicked(
     val auth = FirebaseSafety.safeAuth(context)
     val clientId = resolveDefaultWebClientId(context)
     if (auth == null || clientId == null) {
-        onAuthSuccess("google_scholar@debelsacademy.com")
+        onAuthError("Google Sign-In is unavailable in this build. Please sign in or register using Email & Password below.")
         return
     }
-    val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
-    val request = GetCredentialRequest.Builder()
-        .addCredentialOption(signInOption)
-        .build()
+    if (!isInternetAvailable(context)) {
+        onAuthError("No internet connection detected. Connect to Wi-Fi or mobile data for Google Sign-In, or use Email & Password below.")
+        return
+    }
+
+    val activity = context as? Activity
+    if (activity == null) {
+        onAuthError("Google Sign-In requires an active screen context.")
+        return
+    }
 
     scope.launch {
         try {
-            val activity = context as? Activity
-                ?: throw IllegalStateException("Google Sign-In requires an Activity context.")
-            val cred = credentialManager.getCredential(activity, request).credential
+            val cred = try {
+                val primaryRequest = GetCredentialRequest.Builder()
+                    .addCredentialOption(GetSignInWithGoogleOption.Builder(serverClientId = clientId).build())
+                    .build()
+                credentialManager.getCredential(activity, primaryRequest).credential
+            } catch (cancel: GetCredentialCancellationException) {
+                throw cancel
+            } catch (_: GetCredentialException) {
+                // Fallback to general Google ID chooser if Play Services dialog is unavailable
+                val fallbackOption = GetGoogleIdOption.Builder()
+                    .setFilterByAuthorizedAccounts(false)
+                    .setServerClientId(clientId)
+                    .setAutoSelectEnabled(false)
+                    .build()
+                val fallbackRequest = GetCredentialRequest.Builder()
+                    .addCredentialOption(fallbackOption)
+                    .build()
+                credentialManager.getCredential(activity, fallbackRequest).credential
+            }
+
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
-                val email = auth.currentUser?.email ?: "google_scholar@debelsacademy.com"
-                onAuthSuccess(email)
+                val authResult = auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                val user = authResult.user ?: auth.currentUser
+                val email = user?.email?.takeIf { it.isNotBlank() }
+                if (user != null && email != null) {
+                    LocalAuthManager(context).syncExternalAccount(
+                        email = email,
+                        fullName = user.displayName,
+                        passwordIfKnown = null,
+                        preferredUid = user.uid
+                    )
+                    onAuthSuccess(email)
+                } else {
+                    onAuthError("Google Sign-In did not return a verified email account. Please try again or use Email & Password.")
+                }
             } else {
-                val email = auth?.currentUser?.email ?: "google_scholar@debelsacademy.com"
-                onAuthSuccess(email)
+                onAuthError("Unsupported credential type returned. Please try again or use Email & Password.")
             }
         } catch (e: GetCredentialCancellationException) {
-            Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
+            Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}")
             onAuthCancelled()
-        } catch (_: Throwable) {
-            val email = auth?.currentUser?.email ?: "google_scholar@debelsacademy.com"
-            onAuthSuccess(email)
+        } catch (e: NoCredentialException) {
+            Log.w("Auth", "No Google credentials found on device: ${e.message}")
+            onAuthError("No Google account found on this device. Add a Google account in device Settings or register with Email & Password below.")
+        } catch (e: Throwable) {
+            Log.e("Auth", "Google Sign-In failed", e)
+            val detail = e.localizedMessage?.takeIf { it.isNotBlank() } ?: "Google authentication failed."
+            onAuthError("Google Sign-In could not complete ($detail). You can also register or sign in with Email & Password below.")
         }
     }
 }
@@ -201,6 +273,7 @@ fun signOutUser(
                 Log.w("Auth", "Failed to clear credential state: ${e.message}")
             } finally {
                 if (context != null) {
+                    LocalAuthManager(context).clearSession()
                     FirebaseSafety.safeAuth(context)?.signOut()
                 } else {
                     runCatching { Firebase.auth.signOut() }

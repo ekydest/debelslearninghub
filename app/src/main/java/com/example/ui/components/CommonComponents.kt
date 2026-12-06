@@ -33,10 +33,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.ReceiptLong
@@ -50,10 +53,15 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -79,10 +87,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.model.CertificateTier
 import com.example.data.model.Course
 import com.example.data.remote.BankPaymentConfig
 import com.example.ui.theme.AcademicGold
@@ -536,10 +546,13 @@ fun MoniepointBankDetailsCard(modifier: Modifier = Modifier) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun BankTransferCheckoutDialog(
     state: BankPaymentModalState,
     defaultPayerName: String,
+    courses: List<Course> = emptyList(),
+    onSelectCourseAndTier: (Course, CertificateTier) -> Unit = { _, _ -> },
     onDismiss: () -> Unit,
     onSubmitReceipt: (
         channel: String,
@@ -562,14 +575,13 @@ fun BankTransferCheckoutDialog(
     var receiptBase64 by remember(state.reference) { mutableStateOf("") }
     var isEncodingReceipt by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
+    var courseDropdownExpanded by remember { mutableStateOf(false) }
 
     val receiptBitmap = remember(receiptBase64) {
         if (receiptBase64.isNotBlank()) ReceiptImageHelper.decodeBase64Bitmap(receiptBase64) else null
     }
 
-    val receiptPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
+    fun handlePickedUri(uri: android.net.Uri?) {
         if (uri != null) {
             isEncodingReceipt = true
             localError = null
@@ -582,11 +594,19 @@ fun BankTransferCheckoutDialog(
                     receiptFileName = encoded.fileName
                     receiptBase64 = encoded.base64
                 } else {
-                    localError = "Unable to process selected image. Try a JPG/PNG receipt screenshot."
+                    localError = "Unable to process selected image. Please choose a JPG or PNG receipt screenshot."
                 }
             }
         }
     }
+
+    val receiptPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri -> handlePickedUri(uri) }
+
+    val fallbackFilePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri -> handlePickedUri(uri) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -594,7 +614,7 @@ fun BankTransferCheckoutDialog(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.AccountBalance, contentDescription = null, tint = EmeraldVerified)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Bank Transfer & Deposit", style = MaterialTheme.typography.titleLarge)
+                Text("Payment & Receipt Upload", style = MaterialTheme.typography.titleLarge)
             }
         },
         text = {
@@ -602,10 +622,67 @@ fun BankTransferCheckoutDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = state.course?.title ?: "Certification Fee",
-                    style = MaterialTheme.typography.titleMedium
-                )
+                if (state.allowCourseSelection && courses.isNotEmpty()) {
+                    val activeCourse = state.course ?: courses.first()
+                    Text("Select Course & Certificate Tier:", style = MaterialTheme.typography.labelLarge)
+                    ExposedDropdownMenuBox(
+                        expanded = courseDropdownExpanded,
+                        onExpandedChange = { courseDropdownExpanded = !courseDropdownExpanded }
+                    ) {
+                        OutlinedTextField(
+                            value = activeCourse.title,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Course") },
+                            trailingIcon = {
+                                ExposedDropdownMenuDefaults.TrailingIcon(expanded = courseDropdownExpanded)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                .testTag("payment_course_selector")
+                        )
+                        ExposedDropdownMenu(
+                            expanded = courseDropdownExpanded,
+                            onDismissRequest = { courseDropdownExpanded = false }
+                        ) {
+                            courses.forEach { courseItem ->
+                                DropdownMenuItem(
+                                    text = { Text("${courseItem.title} (${courseItem.academyName})") },
+                                    onClick = {
+                                        onSelectCourseAndTier(courseItem, state.tier)
+                                        courseDropdownExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        CertificateTier.entries.forEach { tierOption ->
+                            FilterChip(
+                                selected = state.tier == tierOption,
+                                onClick = { onSelectCourseAndTier(activeCourse, tierOption) },
+                                label = {
+                                    Text(
+                                        "${tierOption.name.lowercase().replaceFirstChar { it.uppercase() }} (${BankPaymentConfig.formatNgn(tierOption.defaultPriceNgn)})",
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                },
+                                modifier = Modifier.testTag("payment_tier_${tierOption.name.lowercase()}")
+                            )
+                        }
+                    }
+                } else {
+                    Text(
+                        text = state.course?.title ?: "Certification Fee",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                }
+
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     shape = MaterialTheme.shapes.small
@@ -668,39 +745,110 @@ fun BankTransferCheckoutDialog(
                     modifier = Modifier.fillMaxWidth().testTag("transfer_ref_input")
                 )
 
-                OutlinedButton(
-                    onClick = {
-                        receiptPicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
+                // Dedicated Payment Receipt Upload Space
+                Surface(
+                    color = if (receiptBitmap != null) {
+                        EmeraldVerified.copy(alpha = 0.08f)
+                    } else {
+                        ElectricBlue.copy(alpha = 0.06f)
                     },
-                    enabled = !isEncodingReceipt && !state.isProcessing,
-                    modifier = Modifier.fillMaxWidth().testTag("upload_receipt_button")
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(
+                            width = 1.5.dp,
+                            color = if (receiptBitmap != null) EmeraldVerified else ElectricBlue.copy(alpha = 0.7f),
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                        .clickable(enabled = !isEncodingReceipt && !state.isProcessing) {
+                            receiptPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        }
+                        .testTag("receipt_upload_dropzone")
                 ) {
-                    Icon(Icons.Default.UploadFile, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(if (receiptFileName.isBlank()) "Upload Payment Receipt Image *" else "Change Receipt ($receiptFileName)")
-                }
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (receiptBitmap != null) Icons.Default.CheckCircle else Icons.Default.CloudUpload,
+                            contentDescription = "Receipt upload zone",
+                            tint = if (receiptBitmap != null) EmeraldVerified else ElectricBlue,
+                            modifier = Modifier.size(34.dp)
+                        )
+                        Text(
+                            text = if (receiptFileName.isBlank()) {
+                                "Payment Receipt Upload Space *"
+                            } else {
+                                "Receipt Attached: $receiptFileName"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = if (receiptFileName.isBlank()) {
+                                "Tap below to attach a clear screenshot or photo of your bank transfer receipt or deposit slip."
+                            } else {
+                                "Preview ready below. Tap Submit Receipt to send for verification."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
 
-                if (isEncodingReceipt) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Preparing receipt image...", style = MaterialTheme.typography.bodySmall)
+                        if (isEncodingReceipt) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Preparing receipt image...", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+
+                        if (receiptBitmap != null) {
+                            Image(
+                                bitmap = receiptBitmap.asImageBitmap(),
+                                contentDescription = "Selected payment receipt preview",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(150.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .border(1.dp, EmeraldVerified, RoundedCornerShape(10.dp))
+                            )
+                        }
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    receiptPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                enabled = !isEncodingReceipt && !state.isProcessing,
+                                modifier = Modifier.testTag("upload_receipt_button")
+                            ) {
+                                Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(if (receiptFileName.isBlank()) "Photo Gallery" else "Replace Receipt")
+                            }
+                            TextButton(
+                                onClick = { fallbackFilePicker.launch("image/*") },
+                                enabled = !isEncodingReceipt && !state.isProcessing,
+                                modifier = Modifier.testTag("browse_receipt_file_button")
+                            ) {
+                                Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Browse Files")
+                            }
+                        }
                     }
-                }
-
-                if (receiptBitmap != null) {
-                    Image(
-                        bitmap = receiptBitmap.asImageBitmap(),
-                        contentDescription = "Selected payment receipt preview",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(140.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .border(1.dp, EmeraldVerified, RoundedCornerShape(10.dp))
-                    )
                 }
 
                 val messageToShow = localError ?: state.statusNote

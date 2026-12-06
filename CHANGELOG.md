@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.1.0 — Complete Auth Reliability, Super Admin Controls, Interactive LMS & Receipt Upload
+
+### What's New
+- **Super Admin Role & Security Controls:** Assigned `SUPER_ADMIN` role to `debelstutorials@gmail.com` with automatic post-login routing straight into the Admin Control Center and secure salted password management (current + new + confirmation validation) inside the Super Admin portal.
+- **Reliable Google Sign-In & Email/Password Auth:** Fixed Google Sign-In (`CredentialManager` fallback + internet checks), added Sign-In & Student Registration modes with loading indicators and salted local credential backup when Firebase Email/Password provider is disabled, and persisted active sessions across app restarts.
+- **Complete Student LMS, Video Lessons, Labs & Exams:** Expanded all 7 courses (Academies A–G) with comprehensive multi-section study materials, an interactive video lesson player (play/pause, timeline scrubber, speed control, synchronized chapters), lab requirement checklists, and complete 5-question timed exams with post-submission answer review breakdowns.
+- **Dedicated Payment Receipt Upload Space:** Added a prominent, always-accessible Moniepoint MFB payment receipt upload zone inside both the Student Payments tab and the payment dialog with course/tier selection and Photo Picker + file chooser support.
+
 ## v1.0.2 — Full-Screen Splash, Refined Typography & Responsive Layouts
 
 ### What's New

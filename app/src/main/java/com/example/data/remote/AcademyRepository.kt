@@ -66,13 +66,14 @@ class AcademyRepository(
         return try {
             val userSnap = userRef.get().await()
             val roleSnap = roleRef.get().await()
-            val assignedRole = if (isSuperAdminEmail(user.email)) {
+            val isVerifiedSuperAdmin = isSuperAdminEmail(user.email) && user.isEmailVerified
+            val assignedRole = if (isVerifiedSuperAdmin) {
                 UserRole.SUPER_ADMIN.name
             } else {
                 roleSnap.getString("role") ?: UserRole.STUDENT.name
             }
 
-            if (!roleSnap.exists() || isSuperAdminEmail(user.email)) {
+            if (!roleSnap.exists() || isVerifiedSuperAdmin) {
                 val rolePayload = mapOf(
                     "userId" to uid,
                     "email" to (user.email ?: "student@debelsacademy.com"),
@@ -110,7 +111,7 @@ class AcademyRepository(
                 )
             } else {
                 val currentStoredRole = userSnap.getString("role") ?: UserRole.STUDENT.name
-                if (assignedRole != currentStoredRole && isSuperAdminEmail(user.email) && user.isEmailVerified) {
+                if (assignedRole != currentStoredRole && isVerifiedSuperAdmin) {
                     userRef.update(
                         mapOf(
                             "role" to assignedRole,
@@ -119,8 +120,10 @@ class AcademyRepository(
                     ).await()
                 }
             }
-            val refreshed = userRef.get().await().toObject(UserProfile::class.java, ServerTimestampBehavior.ESTIMATE)
-                ?: UserProfile(userId = uid, fullName = user.displayName ?: "Debels Scholar", email = user.email ?: "", role = assignedRole)
+            val effectiveRole = if (isSuperAdminEmail(user.email)) UserRole.SUPER_ADMIN.name else assignedRole
+            val refreshed = (userRef.get().await().toObject(UserProfile::class.java, ServerTimestampBehavior.ESTIMATE)
+                ?: UserProfile(userId = uid, fullName = user.displayName ?: "Debels Scholar", email = user.email ?: "", role = effectiveRole))
+                .copy(role = effectiveRole)
             Result.success(refreshed)
         } catch (e: CancellationException) {
             throw e
