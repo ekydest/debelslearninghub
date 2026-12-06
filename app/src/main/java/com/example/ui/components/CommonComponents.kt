@@ -788,3 +788,47 @@ fun ReceiptPreviewDialog(
         }
     )
 }
+
+@Composable
+fun UpdateAvailableDialog(
+    releaseInfo: com.example.util.ReleaseInfo,
+    onDismiss: () -> Unit,
+    onUpdateClick: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Cloud, contentDescription = null, tint = ElectricBlue)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("New Update v${releaseInfo.versionName} Available!")
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("A newer version of Debels Tech Academy is ready on GitHub. Update now to access the latest courses, labs, and features.")
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(
+                        text = releaseInfo.releaseNotes.replace("\\n", "\n"),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onUpdateClick) {
+                Text("Download & Install Update")
+            }
+        },
+        dismissButton = {
+            OutlinedButton(onClick = onDismiss) {
+                Text("Later")
+            }
+        }
+    )
+}
+

@@ -338,6 +338,28 @@ fun AppContent(prefsRepo: PreferencesRepository) {
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
+    var releaseInfo by remember { mutableStateOf<com.example.util.ReleaseInfo?>(null) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        val info = com.example.util.AppUpdateChecker.checkForUpdate("1.0.2")
+        if (info != null) {
+            releaseInfo = info
+            showUpdateDialog = true
+        }
+    }
+
+    if (showUpdateDialog && releaseInfo != null) {
+        com.example.ui.components.UpdateAvailableDialog(
+            releaseInfo = releaseInfo!!,
+            onDismiss = { showUpdateDialog = false },
+            onUpdateClick = {
+                com.example.util.AppUpdateChecker.openDownloadPage(context, releaseInfo!!.downloadUrl)
+                showUpdateDialog = false
+            }
+        )
+    }
+
     val firebaseAvailable = remember(context) { FirebaseSafety.isFirebaseAvailable(context) }
     val firebaseAuth = remember(context) { FirebaseSafety.safeAuth(context) }
     var currentUser by remember { mutableStateOf(firebaseAuth?.currentUser) }
