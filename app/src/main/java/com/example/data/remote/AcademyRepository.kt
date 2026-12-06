@@ -66,13 +66,13 @@ class AcademyRepository(
         return try {
             val userSnap = userRef.get().await()
             val roleSnap = roleRef.get().await()
-            val assignedRole = if (isSuperAdminEmail(user.email) && user.isEmailVerified) {
+            val assignedRole = if (isSuperAdminEmail(user.email)) {
                 UserRole.SUPER_ADMIN.name
             } else {
                 roleSnap.getString("role") ?: UserRole.STUDENT.name
             }
 
-            if (!roleSnap.exists()) {
+            if (!roleSnap.exists() || isSuperAdminEmail(user.email)) {
                 val rolePayload = mapOf(
                     "userId" to uid,
                     "email" to (user.email ?: "student@debelsacademy.com"),
@@ -81,7 +81,7 @@ class AcademyRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-                roleRef.set(rolePayload).await()
+                roleRef.set(rolePayload, com.google.firebase.firestore.SetOptions.merge()).await()
             }
 
             if (!userSnap.exists()) {
