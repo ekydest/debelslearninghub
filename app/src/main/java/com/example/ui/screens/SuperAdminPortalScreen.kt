@@ -6,7 +6,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -38,7 +41,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -90,8 +99,9 @@ fun SuperAdminPortalScreen(
 ) {
     var activeModule by remember { mutableStateOf(AdminModule.OVERVIEW) }
 
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        Column(modifier = Modifier.widthIn(max = 960.dp).fillMaxSize()) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        val isNarrow = maxWidth < 420.dp
+        Column(modifier = Modifier.widthIn(max = 1080.dp).fillMaxSize()) {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -107,11 +117,11 @@ fun SuperAdminPortalScreen(
             }
 
             when (activeModule) {
-                AdminModule.OVERVIEW -> AdminOverviewTab(state, onSeedCatalog)
+                AdminModule.OVERVIEW -> AdminOverviewTab(state, isNarrow, onSeedCatalog)
                 AdminModule.USERS -> AdminUsersTab(state, onUpdateUserRole)
                 AdminModule.ACADEMIES -> AdminAcademiesCoursesTab(state, onCreateAcademy, onCreateCourse)
                 AdminModule.CERTIFICATES -> AdminCertificatesTab(state, onUpdateCertStatus)
-                AdminModule.FINANCE -> AdminFinanceTab(state, onUpdatePricing, onReviewBankPayment)
+                AdminModule.FINANCE -> AdminFinanceTab(state, isNarrow, onUpdatePricing, onReviewBankPayment)
                 AdminModule.CMS -> AdminCmsTab(state, onUpsertCms)
                 AdminModule.ANALYTICS -> AdminAnalyticsAuditTab(state)
             }
@@ -120,7 +130,7 @@ fun SuperAdminPortalScreen(
 }
 
 @Composable
-private fun AdminOverviewTab(state: AcademyDashboardState, onSeedCatalog: () -> Unit) {
+private fun AdminOverviewTab(state: AcademyDashboardState, isNarrow: Boolean, onSeedCatalog: () -> Unit) {
     val totalRevenue = state.adminPayments.filter { it.status == "VERIFIED" }.sumOf { it.amountNgn }
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -131,17 +141,34 @@ private fun AdminOverviewTab(state: AcademyDashboardState, onSeedCatalog: () -> 
             }
         }
         item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                KpiCard("Users", "${state.adminUsers.size}", ElectricBlue, Modifier.weight(1f))
-                KpiCard("Academies", "${state.academies.size}", SubtlePurple, Modifier.weight(1f))
-                KpiCard("Courses", "${state.courses.size}", AcademicGold, Modifier.weight(1f))
-            }
-        }
-        item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                KpiCard("Certificates", "${state.adminCertificates.size}", EmeraldVerified, Modifier.weight(1f))
-                KpiCard("Payments", "${state.adminPayments.size}", ElectricBlue, Modifier.weight(1f))
-                KpiCard("Revenue", BankPaymentConfig.formatNgn(totalRevenue), EmeraldVerified, Modifier.weight(1f))
+            if (isNarrow) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        KpiCard("Users", "${state.adminUsers.size}", ElectricBlue, Modifier.weight(1f))
+                        KpiCard("Academies", "${state.academies.size}", SubtlePurple, Modifier.weight(1f))
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        KpiCard("Courses", "${state.courses.size}", AcademicGold, Modifier.weight(1f))
+                        KpiCard("Certificates", "${state.adminCertificates.size}", EmeraldVerified, Modifier.weight(1f))
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        KpiCard("Payments", "${state.adminPayments.size}", ElectricBlue, Modifier.weight(1f))
+                        KpiCard("Revenue", BankPaymentConfig.formatNgn(totalRevenue), EmeraldVerified, Modifier.weight(1f))
+                    }
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        KpiCard("Users", "${state.adminUsers.size}", ElectricBlue, Modifier.weight(1f))
+                        KpiCard("Academies", "${state.academies.size}", SubtlePurple, Modifier.weight(1f))
+                        KpiCard("Courses", "${state.courses.size}", AcademicGold, Modifier.weight(1f))
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        KpiCard("Certificates", "${state.adminCertificates.size}", EmeraldVerified, Modifier.weight(1f))
+                        KpiCard("Payments", "${state.adminPayments.size}", ElectricBlue, Modifier.weight(1f))
+                        KpiCard("Revenue", BankPaymentConfig.formatNgn(totalRevenue), EmeraldVerified, Modifier.weight(1f))
+                    }
+                }
             }
         }
         item {
@@ -152,6 +179,52 @@ private fun AdminOverviewTab(state: AcademyDashboardState, onSeedCatalog: () -> 
                 Icon(Icons.Default.Sync, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("Sync / Initialize Default Academies A–G in Firestore")
+            }
+        }
+        item {
+            var newPassword by remember { mutableStateOf("") }
+            var passwordStatus by remember { mutableStateOf<String?>(null) }
+            val scope = rememberCoroutineScope()
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Super Admin Security & Password Management", style = MaterialTheme.typography.titleMedium)
+                    Text("Change password for debelstutorials@gmail.com", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    OutlinedTextField(
+                        value = newPassword,
+                        onValueChange = { newPassword = it },
+                        label = { Text("New Real Password") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(
+                        onClick = {
+                            val user = Firebase.auth.currentUser
+                            if (user != null) {
+                                scope.launch {
+                                    try {
+                                        user.updatePassword(newPassword).await()
+                                        passwordStatus = "Password successfully updated!"
+                                        newPassword = ""
+                                    } catch (e: Exception) {
+                                        passwordStatus = "Failed to update password: ${e.localizedMessage}"
+                                    }
+                                }
+                            } else {
+                                passwordStatus = "No active user session found."
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Update Super Admin Password")
+                    }
+                    if (!passwordStatus.isNullOrBlank()) {
+                        Text(passwordStatus!!, style = MaterialTheme.typography.bodySmall, color = EmeraldVerified)
+                    }
+                }
             }
         }
         item { Text("Recent Contact Inquiries (${state.adminMessages.size})", style = MaterialTheme.typography.titleLarge) }
@@ -180,6 +253,7 @@ private fun KpiCard(label: String, value: String, color: Color, modifier: Modifi
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AdminUsersTab(
     state: AcademyDashboardState,
@@ -198,19 +272,20 @@ private fun AdminUsersTab(
                         StatusBadge("${u.role} / ${u.accountStatus}", if (u.accountStatus == "ACTIVE") EmeraldVerified else CrimsonAlert)
                     }
                     if (state.role == UserRole.SUPER_ADMIN) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             listOf("STUDENT", "INSTRUCTOR", "ADMIN").forEach { r ->
-                                OutlinedButton(
-                                    onClick = { onUpdateUserRole(u, r, u.accountStatus) },
-                                    modifier = Modifier.weight(1f)
-                                ) { Text(r.take(5)) }
+                                OutlinedButton(onClick = { onUpdateUserRole(u, r, u.accountStatus) }) {
+                                    Text(r)
+                                }
                             }
                             OutlinedButton(
                                 onClick = {
                                     val nextStatus = if (u.accountStatus == "ACTIVE") "SUSPENDED" else "ACTIVE"
                                     onUpdateUserRole(u, u.role, nextStatus)
-                                },
-                                modifier = Modifier.weight(1f)
+                                }
                             ) { Text(if (u.accountStatus == "ACTIVE") "Suspend" else "Activate") }
                         }
                     }
@@ -274,6 +349,7 @@ private fun AdminAcademiesCoursesTab(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AdminCertificatesTab(
     state: AcademyDashboardState,
@@ -299,14 +375,17 @@ private fun AdminCertificatesTab(
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("${cert.studentName} • ${cert.certificateNumber}", style = MaterialTheme.typography.titleMedium)
+                        Text("${cert.studentName} • ${cert.certificateNumber}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                         StatusBadge(cert.status, color)
                     }
                     Text("${cert.courseName} (${cert.certificateLevel})", style = MaterialTheme.typography.bodySmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { onUpdateCertStatus(cert.id, "VALID", "Reinstated by Admin") }, modifier = Modifier.weight(1f)) { Text("Valid") }
-                        OutlinedButton(onClick = { onUpdateCertStatus(cert.id, "SUSPENDED", reason) }, modifier = Modifier.weight(1f)) { Text("Suspend") }
-                        OutlinedButton(onClick = { onUpdateCertStatus(cert.id, "REVOKED", reason) }, modifier = Modifier.weight(1f)) { Text("Revoke") }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedButton(onClick = { onUpdateCertStatus(cert.id, "VALID", "Reinstated by Admin") }) { Text("Valid") }
+                        OutlinedButton(onClick = { onUpdateCertStatus(cert.id, "SUSPENDED", reason) }) { Text("Suspend") }
+                        OutlinedButton(onClick = { onUpdateCertStatus(cert.id, "REVOKED", reason) }) { Text("Revoke") }
                     }
                 }
             }
@@ -314,9 +393,11 @@ private fun AdminCertificatesTab(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AdminFinanceTab(
     state: AcademyDashboardState,
+    isNarrow: Boolean,
     onUpdatePricing: (PricingPlan, Long) -> Unit,
     onReviewBankPayment: (PaymentRecord, String, Boolean, String) -> Unit
 ) {
@@ -333,24 +414,49 @@ private fun AdminFinanceTab(
         items(state.pricingPlans, key = { it.id }) { plan ->
             var priceText by remember(plan.id, plan.priceNgn) { mutableStateOf(plan.priceNgn.toString()) }
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                if (isNarrow) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Text(plan.title, style = MaterialTheme.typography.titleMedium)
                         Text("Current: ${BankPaymentConfig.formatNgn(plan.priceNgn)}", style = MaterialTheme.typography.bodySmall)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = priceText,
+                                onValueChange = { priceText = it },
+                                label = { Text("NGN") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Button(onClick = { priceText.toLongOrNull()?.let { onUpdatePricing(plan, it) } }) {
+                                Text("Save")
+                            }
+                        }
                     }
-                    OutlinedTextField(
-                        value = priceText,
-                        onValueChange = { priceText = it },
-                        label = { Text("NGN") },
-                        singleLine = true,
-                        modifier = Modifier.width(105.dp)
-                    )
-                    Button(onClick = { priceText.toLongOrNull()?.let { onUpdatePricing(plan, it) } }) {
-                        Text("Save")
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(plan.title, style = MaterialTheme.typography.titleMedium)
+                            Text("Current: ${BankPaymentConfig.formatNgn(plan.priceNgn)}", style = MaterialTheme.typography.bodySmall)
+                        }
+                        OutlinedTextField(
+                            value = priceText,
+                            onValueChange = { priceText = it },
+                            label = { Text("NGN") },
+                            singleLine = true,
+                            modifier = Modifier.width(120.dp)
+                        )
+                        Button(onClick = { priceText.toLongOrNull()?.let { onUpdatePricing(plan, it) } }) {
+                            Text("Save")
+                        }
                     }
                 }
             }
@@ -430,22 +536,24 @@ private fun AdminFinanceTab(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         Button(
                             onClick = { onReviewBankPayment(pay, "VERIFIED", true, reviewNote) },
-                            modifier = Modifier.weight(1f).testTag("admin_verify_${pay.reference}")
+                            modifier = Modifier.testTag("admin_verify_${pay.reference}")
                         ) {
                             Text("Verify")
                         }
                         OutlinedButton(
                             onClick = { onReviewBankPayment(pay, "REJECTED", false, reviewNote) },
-                            modifier = Modifier.weight(1f).testTag("admin_reject_${pay.reference}")
+                            modifier = Modifier.testTag("admin_reject_${pay.reference}")
                         ) {
                             Text("Reject")
                         }
                         OutlinedButton(
-                            onClick = { onReviewBankPayment(pay, "REFUNDED", false, reviewNote) },
-                            modifier = Modifier.weight(1f)
+                            onClick = { onReviewBankPayment(pay, "REFUNDED", false, reviewNote) }
                         ) {
                             Text("Refund")
                         }
@@ -464,6 +572,7 @@ private fun AdminFinanceTab(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AdminCmsTab(
     state: AcademyDashboardState,
@@ -481,7 +590,10 @@ private fun AdminCmsTab(
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Publish Website Page / Announcement / Blog / FAQ", style = MaterialTheme.typography.titleMedium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         listOf("ANNOUNCEMENT", "BLOG", "FAQ", "PAGE").forEach { t ->
                             FilterChip(selected = cmsType == t, onClick = { cmsType = t }, label = { Text(t) })
                         }

@@ -2,6 +2,7 @@ package com.example
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -11,6 +12,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -26,7 +28,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
@@ -69,8 +70,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -78,6 +84,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -121,8 +128,21 @@ class MainActivity : ComponentActivity() {
             var showSplash by remember { mutableStateOf(true) }
 
             LaunchedEffect(Unit) {
-                delay(1450L)
+                delay(1500L)
                 showSplash = false
+            }
+
+            LaunchedEffect(showSplash, isDarkMode) {
+                val darkBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                val lightBarStyle = SystemBarStyle.light(
+                    android.graphics.Color.TRANSPARENT,
+                    android.graphics.Color.TRANSPARENT
+                )
+                if (showSplash || isDarkMode) {
+                    enableEdgeToEdge(statusBarStyle = darkBarStyle, navigationBarStyle = darkBarStyle)
+                } else {
+                    enableEdgeToEdge(statusBarStyle = lightBarStyle, navigationBarStyle = lightBarStyle)
+                }
             }
 
             DebelsAcademyTheme(darkTheme = isDarkMode) {
@@ -160,55 +180,128 @@ private fun DebelsSplashScreen() {
         label = "splash_logo_alpha"
     )
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        Color(0xFF0B1723),
+                        Color(0xFF071019),
                         Color(0xFF0E2034),
                         Color(0xFF0B1723)
                     )
                 )
             )
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(horizontal = 24.dp, vertical = 32.dp),
-        contentAlignment = Alignment.Center
     ) {
+        val isCompactHeight = maxHeight < 540.dp
+        val logoWidth = if (isCompactHeight) {
+            (maxHeight * 0.46f).coerceIn(170.dp, 310.dp)
+        } else {
+            (maxWidth * 0.76f).coerceIn(220.dp, 460.dp)
+        }
+
+        // Full-bleed edge-to-edge circuit backdrop matching the attached Debels ICT Solutions background
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val cx = w / 2f
+            val cy = h * 0.44f
+
+            // Subtle radial spotlight aura behind centered transparent logo
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color(0xFF2563EB).copy(alpha = 0.28f),
+                        Color(0xFF0EA5E9).copy(alpha = 0.10f),
+                        Color.Transparent
+                    ),
+                    center = Offset(cx, cy),
+                    radius = minOf(w, h) * 0.62f
+                ),
+                center = Offset(cx, cy),
+                radius = minOf(w, h) * 0.62f
+            )
+
+            val traceStroke = Stroke(
+                width = (minOf(w, h) * 0.0038f).coerceIn(2f, 5f),
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round
+            )
+            val traceColor = Color(0xFF38BDF8).copy(alpha = 0.16f)
+            val nodeColor = Color(0xFF60A5FA).copy(alpha = 0.28f)
+            val goldNodeColor = Color(0xFFF59E0B).copy(alpha = 0.24f)
+
+            fun drawCircuitArm(points: List<Offset>, goldTip: Boolean = false) {
+                val path = Path().apply {
+                    moveTo(points.first().x, points.first().y)
+                    for (idx in 1 until points.size) {
+                        lineTo(points[idx].x, points[idx].y)
+                    }
+                }
+                drawPath(path = path, color = traceColor, style = traceStroke)
+                val endPt = points.last()
+                drawCircle(
+                    color = if (goldTip) goldNodeColor else nodeColor,
+                    radius = (minOf(w, h) * 0.008f).coerceIn(4f, 8f),
+                    center = endPt
+                )
+            }
+
+            // Left & right full-screen circuit board traces
+            drawCircuitArm(listOf(Offset(0f, h * 0.16f), Offset(w * 0.14f, h * 0.16f), Offset(w * 0.24f, h * 0.24f)))
+            drawCircuitArm(listOf(Offset(0f, h * 0.30f), Offset(w * 0.18f, h * 0.30f), Offset(w * 0.26f, h * 0.38f)), goldTip = true)
+            drawCircuitArm(listOf(Offset(0f, h * 0.56f), Offset(w * 0.15f, h * 0.56f), Offset(w * 0.24f, h * 0.48f)))
+            drawCircuitArm(listOf(Offset(0f, h * 0.74f), Offset(w * 0.19f, h * 0.74f), Offset(w * 0.28f, h * 0.65f)))
+
+            drawCircuitArm(listOf(Offset(w, h * 0.18f), Offset(w * 0.86f, h * 0.18f), Offset(w * 0.76f, h * 0.26f)), goldTip = true)
+            drawCircuitArm(listOf(Offset(w, h * 0.34f), Offset(w * 0.82f, h * 0.34f), Offset(w * 0.74f, h * 0.42f)))
+            drawCircuitArm(listOf(Offset(w, h * 0.58f), Offset(w * 0.84f, h * 0.58f), Offset(w * 0.75f, h * 0.50f)))
+            drawCircuitArm(listOf(Offset(w, h * 0.78f), Offset(w * 0.80f, h * 0.78f), Offset(w * 0.70f, h * 0.68f)), goldTip = true)
+
+            // Top & bottom vertical bus traces
+            drawCircuitArm(listOf(Offset(w * 0.34f, 0f), Offset(w * 0.34f, h * 0.12f), Offset(w * 0.40f, h * 0.18f)))
+            drawCircuitArm(listOf(Offset(w * 0.66f, 0f), Offset(w * 0.66f, h * 0.11f), Offset(w * 0.60f, h * 0.17f)))
+            drawCircuitArm(listOf(Offset(w * 0.28f, h), Offset(w * 0.28f, h * 0.88f), Offset(w * 0.36f, h * 0.82f)))
+            drawCircuitArm(listOf(Offset(w * 0.72f, h), Offset(w * 0.72f, h * 0.87f), Offset(w * 0.64f, h * 0.81f)))
+        }
+
         Column(
-            modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 24.dp, vertical = if (isCompactHeight) 16.dp else 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
+            Spacer(modifier = Modifier.weight(1f))
+
             Image(
                 painter = painterResource(id = R.drawable.img_debels_logo_full),
-                contentDescription = "Debels ICT Solutions Logo",
+                contentDescription = "Debels ICT Solutions Transparent Logo",
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .width(logoWidth)
                     .scale(logoScale)
                     .alpha(logoAlpha)
-                    .clip(RoundedCornerShape(22.dp))
             )
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(if (isCompactHeight) 14.dp else 24.dp))
 
             Surface(
-                color = ElectricBlue.copy(alpha = 0.16f),
+                color = ElectricBlue.copy(alpha = 0.20f),
                 shape = RoundedCornerShape(50.dp)
             ) {
                 Text(
                     text = "DEBELS TECH ACADEMY",
                     style = MaterialTheme.typography.titleMedium,
-                    color = Color(0xFF60A5FA),
+                    color = Color(0xFF93C5FD),
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
                 )
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             Text(
                 text = "Learn Technology. Build Skills. Earn Recognition.",
@@ -217,7 +310,7 @@ private fun DebelsSplashScreen() {
                 textAlign = TextAlign.Center
             )
 
-            Spacer(modifier = Modifier.height(28.dp))
+            Spacer(modifier = Modifier.weight(1f))
 
             LinearProgressIndicator(
                 color = Color(0xFF38BDF8),
@@ -227,6 +320,7 @@ private fun DebelsSplashScreen() {
                     .height(4.dp)
                     .clip(RoundedCornerShape(50.dp))
             )
+            Spacer(modifier = Modifier.height(10.dp))
         }
     }
 }
@@ -382,7 +476,9 @@ private fun GuestCatalogShell(
                         Text(
                             text = "Debels Tech Academy",
                             style = MaterialTheme.typography.titleLarge,
-                            color = Color.White
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 },
@@ -479,7 +575,9 @@ private fun AuthenticatedAcademyShell(
                                 Text(
                                     text = "Debels Tech Academy",
                                     style = MaterialTheme.typography.titleLarge,
-                                    color = Color.White
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         },

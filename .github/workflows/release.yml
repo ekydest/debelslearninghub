@@ -1,4 +1,4 @@
-name: Release v1.0.1 APK
+name: Release v1.0.2 APK
 
 on:
   push:
@@ -7,15 +7,12 @@ on:
     branches:
       - main
       - master
-    paths:
-      - 'app/build.gradle.kts'
-      - 'CHANGELOG.md'
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release tag to publish (e.g., v1.0.1)'
+        description: 'Release tag to publish (e.g., v1.0.2)'
         required: true
-        default: 'v1.0.1'
+        default: 'v1.0.2'
 
 permissions:
   contents: write
@@ -152,10 +149,12 @@ jobs:
           else
             if [ -f CHANGELOG.md ]; then
               gh release create "$TAG" release-artifacts/* \
+                --target "$GITHUB_SHA" \
                 --title "Debels Tech Academy $TAG" \
                 --notes-file CHANGELOG.md
             else
               gh release create "$TAG" release-artifacts/* \
+                --target "$GITHUB_SHA" \
                 --title "Debels Tech Academy $TAG" \
                 --generate-notes
             fi

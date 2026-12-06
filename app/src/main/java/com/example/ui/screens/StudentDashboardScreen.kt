@@ -9,7 +9,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -110,7 +113,7 @@ fun StudentDashboardScreen(
     var showEditProfile by remember { mutableStateOf(false) }
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        Column(modifier = Modifier.widthIn(max = 920.dp).fillMaxSize()) {
+        Column(modifier = Modifier.widthIn(max = 1040.dp).fillMaxSize()) {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -162,6 +165,7 @@ fun StudentDashboardScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StudentOverviewList(
     state: AcademyDashboardState,
@@ -212,7 +216,10 @@ private fun StudentOverviewList(
                             color = Color(0xFF93C5FD)
                         )
                         Spacer(modifier = Modifier.height(6.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Default.LocalFireDepartment, contentDescription = "Streak", tint = AcademicGold, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
@@ -290,20 +297,24 @@ private fun StudentOverviewList(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             if (course != null) {
                                 Button(
                                     onClick = { onOpenCourse(course) },
-                                    modifier = Modifier.weight(1f).testTag("resume_course_${course.id}")
+                                    modifier = Modifier.testTag("resume_course_${course.id}")
                                 ) {
                                     Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Resume")
+                                    Text("Resume Course")
                                 }
                                 if (!hasCert && enr.certEligible) {
                                     OutlinedButton(
                                         onClick = { onOpenCheckout(course, enr) },
-                                        modifier = Modifier.weight(1f).testTag("pay_cert_${course.id}")
+                                        modifier = Modifier.testTag("pay_cert_${course.id}")
                                     ) {
                                         Icon(Icons.Default.WorkspacePremium, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(modifier = Modifier.width(4.dp))
@@ -419,6 +430,7 @@ private fun ExamHistoryTabList(state: AcademyDashboardState) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PaymentHistoryTabList(
     state: AcademyDashboardState,
@@ -496,7 +508,10 @@ private fun PaymentHistoryTabList(
                                 }
                             }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             if (pay.status == "PENDING" || pay.status == "REJECTED") {
                                 OutlinedButton(
                                     onClick = { onResubmitReceipt(pay) },

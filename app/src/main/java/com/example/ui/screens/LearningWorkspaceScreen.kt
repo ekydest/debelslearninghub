@@ -5,7 +5,10 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -40,6 +43,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -117,25 +121,28 @@ fun LearningWorkspaceScreen(
             )
         }
     ) { innerPadding ->
-        Box(
+        BoxWithConstraints(
             modifier = Modifier.fillMaxSize().padding(innerPadding),
             contentAlignment = Alignment.TopCenter
         ) {
-            Column(modifier = Modifier.widthIn(max = 900.dp).fillMaxSize()) {
+            val useScrollableTabs = maxWidth < 460.dp
+            Column(modifier = Modifier.widthIn(max = 1040.dp).fillMaxSize()) {
                 if (enrollment != null && enrollment.certEligible && !enrollment.certPaid) {
                     Surface(
                         color = EmeraldVerified.copy(alpha = 0.14f),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                        @OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
                                 "You qualify for Digital Certification!",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = EmeraldVerified
+                                color = EmeraldVerified,
+                                modifier = Modifier.align(Alignment.CenterVertically)
                             )
                             Button(
                                 onClick = { viewModel.openCertificationCheckout(course, enrollment) },
@@ -149,14 +156,27 @@ fun LearningWorkspaceScreen(
                     }
                 }
 
-                TabRow(selectedTabIndex = selectedTab) {
-                    tabs.forEachIndexed { index, title ->
-                        Tab(
-                            selected = selectedTab == index,
-                            onClick = { selectedTab = index },
-                            text = { Text(title) },
-                            modifier = Modifier.testTag("workspace_tab_$index")
-                        )
+                if (useScrollableTabs) {
+                    ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 12.dp) {
+                        tabs.forEachIndexed { index, title ->
+                            Tab(
+                                selected = selectedTab == index,
+                                onClick = { selectedTab = index },
+                                text = { Text(title, maxLines = 1) },
+                                modifier = Modifier.testTag("workspace_tab_$index")
+                            )
+                        }
+                    }
+                } else {
+                    TabRow(selectedTabIndex = selectedTab) {
+                        tabs.forEachIndexed { index, title ->
+                            Tab(
+                                selected = selectedTab == index,
+                                onClick = { selectedTab = index },
+                                text = { Text(title, maxLines = 1) },
+                                modifier = Modifier.testTag("workspace_tab_$index")
+                            )
+                        }
                     }
                 }
 

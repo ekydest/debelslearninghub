@@ -11,7 +11,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,6 +24,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -186,24 +190,26 @@ fun TechStudentsGalleryCarousel(
     onCourseClick: (Course) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    LazyRow(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(horizontal = 2.dp)
-    ) {
-        items(debelsStudentHighlights, key = { it.title }) { item ->
-            val targetCourse = courses.firstOrNull { it.id == item.courseId }
-            Card(
-                modifier = Modifier
-                    .width(268.dp)
-                    .height(172.dp)
-                    .clickable(enabled = targetCourse != null) {
-                        targetCourse?.let(onCourseClick)
-                    }
-                    .testTag("student_showcase_${item.courseId}"),
-                shape = RoundedCornerShape(18.dp),
-                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
-            ) {
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val cardWidth = (maxWidth * 0.72f).coerceIn(220.dp, 310.dp)
+        val cardHeight = (cardWidth * 0.64f).coerceIn(152.dp, 192.dp)
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(horizontal = 2.dp)
+        ) {
+            items(debelsStudentHighlights, key = { it.title }) { item ->
+                val targetCourse = courses.firstOrNull { it.id == item.courseId }
+                Card(
+                    modifier = Modifier
+                        .width(cardWidth)
+                        .height(cardHeight)
+                        .clickable(enabled = targetCourse != null) {
+                            targetCourse?.let(onCourseClick)
+                        }
+                        .testTag("student_showcase_${item.courseId}"),
+                    shape = RoundedCornerShape(18.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+                ) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     Image(
                         painter = painterResource(id = item.imageRes),
@@ -259,6 +265,7 @@ fun TechStudentsGalleryCarousel(
                 }
             }
         }
+        }
     }
 }
 
@@ -283,6 +290,7 @@ fun StatusBadge(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CourseCard(
     course: Course,
@@ -335,21 +343,25 @@ fun CourseCard(
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().align(Alignment.TopStart),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Surface(
                             color = Color(0xFF0B1723).copy(alpha = 0.85f),
-                            shape = RoundedCornerShape(8.dp)
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.weight(1f, fill = false)
                         ) {
                             Text(
                                 text = course.academyName,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = Color(0xFF93C5FD),
                                 fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
+                        Spacer(modifier = Modifier.weight(1f))
                         Surface(
                             color = levelColor.copy(alpha = 0.92f),
                             shape = RoundedCornerShape(8.dp)
@@ -385,15 +397,18 @@ fun CourseCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(modifier = Modifier.height(10.dp))
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
                         text = "${course.durationHours}h • ${course.instructorName}",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.align(Alignment.CenterVertically)
                     )
                     Surface(
                         color = EmeraldVerified.copy(alpha = 0.12f),

@@ -2,7 +2,10 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -70,8 +73,9 @@ fun InstructorPortalScreen(
         state.courses
     }
 
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        Column(modifier = Modifier.widthIn(max = 920.dp).fillMaxSize()) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        val isNarrow = maxWidth < 420.dp
+        Column(modifier = Modifier.widthIn(max = 1040.dp).fillMaxSize()) {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -130,21 +134,38 @@ fun InstructorPortalScreen(
                                         StatusBadge(sub.status, if (sub.status == "GRADED") EmeraldVerified else AcademicGold)
                                     }
                                     Text(sub.submissionText, style = MaterialTheme.typography.bodySmall)
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (isNarrow) {
                                         OutlinedTextField(
                                             value = scoreText,
                                             onValueChange = { scoreText = it },
                                             label = { Text("Score /100") },
                                             singleLine = true,
-                                            modifier = Modifier.width(120.dp)
+                                            modifier = Modifier.fillMaxWidth()
                                         )
                                         OutlinedTextField(
                                             value = feedback,
                                             onValueChange = { feedback = it },
                                             label = { Text("Feedback") },
                                             singleLine = true,
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier.fillMaxWidth()
                                         )
+                                    } else {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedTextField(
+                                                value = scoreText,
+                                                onValueChange = { scoreText = it },
+                                                label = { Text("Score /100") },
+                                                singleLine = true,
+                                                modifier = Modifier.width(120.dp)
+                                            )
+                                            OutlinedTextField(
+                                                value = feedback,
+                                                onValueChange = { feedback = it },
+                                                label = { Text("Feedback") },
+                                                singleLine = true,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
                                     }
                                     Button(onClick = { onGradeLab(sub.id, scoreText.toLongOrNull() ?: sub.autoScore, feedback) }) {
                                         Icon(Icons.Default.Grade, contentDescription = null)
@@ -171,27 +192,44 @@ fun InstructorPortalScreen(
                             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text("${att.studentName} • ${att.examId}", style = MaterialTheme.typography.titleMedium)
+                                        Text("${att.studentName} • ${att.examId}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                                         StatusBadge(att.status, SubtlePurple)
                                     }
                                     if (att.shortAnswersSummary.isNotBlank()) {
                                         Text(att.shortAnswersSummary, style = MaterialTheme.typography.bodySmall)
                                     }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (isNarrow) {
                                         OutlinedTextField(
                                             value = scoreText,
                                             onValueChange = { scoreText = it },
                                             label = { Text("Final %") },
                                             singleLine = true,
-                                            modifier = Modifier.width(110.dp)
+                                            modifier = Modifier.fillMaxWidth()
                                         )
                                         OutlinedTextField(
                                             value = feedback,
                                             onValueChange = { feedback = it },
                                             label = { Text("Examiner Feedback") },
                                             singleLine = true,
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier.fillMaxWidth()
                                         )
+                                    } else {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedTextField(
+                                                value = scoreText,
+                                                onValueChange = { scoreText = it },
+                                                label = { Text("Final %") },
+                                                singleLine = true,
+                                                modifier = Modifier.width(110.dp)
+                                            )
+                                            OutlinedTextField(
+                                                value = feedback,
+                                                onValueChange = { feedback = it },
+                                                label = { Text("Examiner Feedback") },
+                                                singleLine = true,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
                                     }
                                     Button(onClick = { onGradeExam(att.id, scoreText.toLongOrNull() ?: att.finalScorePercent, feedback) }) {
                                         Text("Publish Final Score")
@@ -213,7 +251,7 @@ fun InstructorPortalScreen(
 
 private fun AcademyDashboardState.currentUserCoursesFilter(): String = profile?.userId ?: ""
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun CreateCourseForm(
     academies: List<Academy>,
@@ -269,14 +307,20 @@ fun CreateCourseForm(
             }
         }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 CourseLevel.entries.forEach { lvl ->
-                    FilterChip(selected = level == lvl.name, onClick = { level = lvl.name }, label = { Text(lvl.name.take(4)) })
+                    FilterChip(selected = level == lvl.name, onClick = { level = lvl.name }, label = { Text(lvl.name) })
                 }
             }
         }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 listOf("STANDARD", "PREMIUM", "PROFESSIONAL").forEach { t ->
                     FilterChip(selected = tier == t, onClick = { tier = t }, label = { Text(t) })
                 }
