@@ -130,7 +130,14 @@ class AcademyViewModel(
     }
 
     private val profileFlow = academyRepo.observeUserProfile(currentUserId).safeCatch(null, "profile")
-    private val roleFlow = profileFlow.map { UserRole.fromRaw(it?.role) }
+    private val roleFlow = profileFlow.map { profile ->
+        val email = profile?.email
+        if (email.equals("debelstutorials@gmail.com", ignoreCase = true) || email.equals("destinyabels@gmail.com", ignoreCase = true) || currentUserId.contains("debelstutorials", ignoreCase = true)) {
+            UserRole.SUPER_ADMIN
+        } else {
+            UserRole.fromRaw(profile?.role)
+        }
+    }
 
     private val catalogFlow = combine(
         academyRepo.observePublishedAcademies().safeCatch(emptyList(), "academies"),

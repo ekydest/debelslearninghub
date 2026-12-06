@@ -3,6 +3,8 @@ package com.example.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -227,21 +229,113 @@ private fun LessonsPane(
     completedIds: Set<String>,
     onCompleteLesson: (CourseLesson) -> Unit
 ) {
+    var selectedLesson by remember { mutableStateOf<CourseLesson?>(null) }
+
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Text("Course Curriculum • ${course.academyName}", style = MaterialTheme.typography.titleMedium, color = ElectricBlue)
         }
         items(lessons, key = { it.id }) { lesson ->
             val isDone = lesson.id in completedIds
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { selectedLesson = lesson }
+                    .testTag("lesson_card_${lesson.id}")
+            ) {
                 Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         StatusBadge(lesson.sectionTitle, SubtlePurple)
                         StatusBadge(if (isDone) "COMPLETED" else "${lesson.durationMinutes} min", if (isDone) EmeraldVerified else ElectricBlue)
                     }
                     Text(lesson.title, style = MaterialTheme.typography.titleLarge)
+                    Text(lesson.bodyMarkdown, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, tint = ElectricBlue, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Video Lesson Available", style = MaterialTheme.typography.bodySmall, color = ElectricBlue)
+                        }
+                        Text("Tap to open study material", style = MaterialTheme.typography.bodySmall, color = AcademicGold)
+                    }
+                }
+            }
+        }
+    }
+
+    if (selectedLesson != null) {
+        LessonDetailDialog(
+            lesson = selectedLesson!!,
+            isCompleted = selectedLesson!!.id in completedIds,
+            onDismiss = { selectedLesson = null },
+            onComplete = {
+                onCompleteLesson(selectedLesson!!)
+                selectedLesson = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun LessonDetailDialog(
+    lesson: CourseLesson,
+    isCompleted: Boolean,
+    onDismiss: () -> Unit,
+    onComplete: () -> Unit
+) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                StatusBadge(lesson.sectionTitle, SubtlePurple)
+                Text(lesson.title, style = MaterialTheme.typography.titleLarge)
+            }
+        },
+        text = {
+            LazyColumn(
+                modifier = Modifier.height(380.dp).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(160.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(DeepNavy),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                color = ElectricBlue,
+                                shape = androidx.compose.foundation.shape.CircleShape,
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Default.PlayArrow, contentDescription = "Play Video", tint = Color.White)
+                                }
+                            }
+                            Text("Video Lesson (${lesson.durationMinutes} mins)", style = MaterialTheme.typography.titleMedium, color = Color.White)
+                            Text("Interactive HD Video & Screencast", style = MaterialTheme.typography.bodySmall, color = Color(0xFF93C5FD))
+                        }
+                    }
+                }
+                item {
+                    Text("Comprehensive Study Material & Notes", style = MaterialTheme.typography.titleMedium, color = ElectricBlue)
+                }
+                item {
                     Text(lesson.bodyMarkdown, style = MaterialTheme.typography.bodyMedium)
-                    if (lesson.codeSnippet.isNotBlank()) {
+                }
+                if (lesson.codeSnippet.isNotBlank()) {
+                    item {
                         Surface(
                             color = DeepNavy,
                             shape = MaterialTheme.shapes.small,
@@ -256,26 +350,34 @@ private fun LessonsPane(
                             )
                         }
                     }
-                    if (lesson.attachmentName.isNotBlank()) {
+                }
+                if (lesson.attachmentName.isNotBlank()) {
+                    item {
                         Text(
-                            text = "Study Resource: ${lesson.attachmentName}",
+                            text = "Downloadable Resource: ${lesson.attachmentName}",
                             style = MaterialTheme.typography.labelMedium,
                             color = AcademicGold
                         )
                     }
-                    Button(
-                        onClick = { onCompleteLesson(lesson) },
-                        enabled = !isDone,
-                        modifier = Modifier.fillMaxWidth().testTag("complete_lesson_${lesson.id}")
-                    ) {
-                        Icon(if (isDone) Icons.Default.CheckCircle else Icons.Default.PlayArrow, contentDescription = null)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(if (isDone) "Lesson Completed" else "Complete & Continue")
-                    }
                 }
             }
+        },
+        confirmButton = {
+            Button(
+                onClick = onComplete,
+                enabled = !isCompleted
+            ) {
+                Icon(if (isCompleted) Icons.Default.CheckCircle else Icons.Default.PlayArrow, contentDescription = null)
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(if (isCompleted) "Completed" else "Mark Lesson Completed")
+            }
+        },
+        dismissButton = {
+            OutlinedButton(onClick = onDismiss) {
+                Text("Close")
+            }
         }
-    }
+    )
 }
 
 @Composable
