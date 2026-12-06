@@ -6,6 +6,7 @@ import android.net.Uri
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 
@@ -20,29 +21,54 @@ object AppUpdateChecker {
     private const val GITHUB_RELEASES_PAGE = "https://github.com/destinyabels/debels-tech-academy/releases"
 
     suspend fun checkForUpdate(currentVersion: String): ReleaseInfo? = withContext(Dispatchers.IO) {
+        var connection: HttpsURLConnection? = null
         try {
             val url = URL(GITHUB_RELEASES_API)
-            val connection = url.openConnection() as HttpsURLConnection
-            connection.requestMethod = "GET"
-            connection.setRequestProperty("User-Agent", "DebelsTechAcademy-Android")
-            connection.connectTimeout = 5000
-            connection.readTimeout = 5000
+            connection = (url.openConnection() as HttpsURLConnection).apply {
+                requestMethod = "GET"
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("User-Agent", "DebelsTechAcademy-Android")
+                connectTimeout = 5000
+                readTimeout = 5000
+            }
 
             if (connection.responseCode == 200) {
                 val responseJson = connection.inputStream.bufferedReader().use { it.readText() }
-                val tagRegex = """"tag_name"\s*:\s*"([^"]+)"""".toRegex()
-                val bodyRegex = """"body"\s*:\s*"([^"]+)"""".toRegex()
-                val htmlUrlRegex = """"html_url"\s*:\s*"([^"]+)"""".toRegex()
+                val json = JSONObject(responseJson)
 
-                val tagName = tagRegex.find(responseJson)?.groupValues?.get(1)?.trim() ?: return@withContext null
-                val releaseNotes = bodyRegex.find(responseJson)?.groupValues?.get(1)?.trim() ?: "New bug fixes and improvements available."
-                val downloadUrl = htmlUrlRegex.find(responseJson)?.groupValues?.get(1)?.trim() ?: GITHUB_RELEASES_PAGE
+                val tagName = json.optString("tag_name").trim()
+                if (tagName.isBlank()) return@withContext null
+
+                val releaseNotes = json.optString("body")
+                    .ifBlank { "New bug fixes and improvements available." }
+                    .trim()
+
+                val pageUrl = json.optString("html_url").ifBlank { GITHUB_RELEASES_PAGE }
+                var apkDownloadUrl: String? = null
+                val assets = json.optJSONArray("assets")
+                if (assets != null) {
+                    for (i in 0 until assets.length()) {
+                        val asset = assets.optJSONObject(i) ?: continue
+                        val name = asset.optString("name")
+                        val download = asset.optString("browser_download_url")
+                        if (name.endsWith(".apk", ignoreCase = true) && download.isNotBlank()) {
+                            apkDownloadUrl = download
+                            if (name.contains("release", ignoreCase = true)) {
+                                break
+                            }
+                        }
+                    }
+                }
 
                 val remoteVersion = tagName.removePrefix("v").trim()
                 val currentClean = currentVersion.removePrefix("v").trim()
 
                 if (isVersionGreater(remoteVersion, currentClean)) {
-                    ReleaseInfo(versionName = remoteVersion, releaseNotes = releaseNotes, downloadUrl = downloadUrl)
+                    ReleaseInfo(
+                        versionName = remoteVersion,
+                        releaseNotes = releaseNotes,
+                        downloadUrl = apkDownloadUrl ?: pageUrl
+                    )
                 } else {
                     null
                 }
@@ -52,13 +78,15 @@ object AppUpdateChecker {
         } catch (e: Exception) {
             Log.w("AppUpdateChecker", "Failed to check for updates: ${e.message}")
             null
+        } finally {
+            connection?.disconnect()
         }
     }
 
     private fun isVersionGreater(remote: String, current: String): Boolean {
         try {
-            val remoteParts = remote.split(".").map { it.toIntOrNull() ?: 0 }
-            val currentParts = current.split(".").map { it.toIntOrNull() ?: 0 }
+            val remoteParts = remote.split(".").map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }
+            val currentParts = current.split(".").map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }
             val maxLen = maxOf(remoteParts.size, currentParts.size)
             for (i in 0 until maxLen) {
                 val r = remoteParts.getOrElse(i) { 0 }
@@ -66,13 +94,17 @@ object AppUpdateChecker {
                 if (r > c) return true
                 if (r < c) return false
             }
-        } catch (_: Exception) {}
-        return remote != current
+            return false
+        } catch (_: Exception) {
+            return false
+        }
     }
 
     fun openDownloadPage(context: Context, url: String) {
         try {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
             context.startActivity(intent)
         } catch (e: Exception) {
             Log.e("AppUpdateChecker", "Failed to open update URL", e)

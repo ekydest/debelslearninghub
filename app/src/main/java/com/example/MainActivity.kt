@@ -342,7 +342,7 @@ fun AppContent(prefsRepo: PreferencesRepository) {
     var showUpdateDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        val info = com.example.util.AppUpdateChecker.checkForUpdate("1.0.2")
+        val info = com.example.util.AppUpdateChecker.checkForUpdate(BuildConfig.VERSION_NAME)
         if (info != null) {
             releaseInfo = info
             showUpdateDialog = true

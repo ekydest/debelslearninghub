@@ -119,16 +119,37 @@ jobs:
           TAG="${{ steps.meta.outputs.tag }}"
           mkdir -p release-artifacts
           if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
-            echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > my-upload-key.jks
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > my-upload-key.jks
             export KEYSTORE_PATH="$(pwd)/my-upload-key.jks"
             "$GRADLE_CMD" :app:assembleRelease :app:bundleRelease --no-daemon --stacktrace \
               -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
-            cp app/build/outputs/apk/release/*.apk "release-artifacts/debels-tech-academy-${TAG}-release.apk"
+            SIGNED_APK="$(find app/build/outputs/apk/release -maxdepth 2 -name '*.apk' ! -name '*-unsigned.apk' | head -n 1)"
+            if [ -z "$SIGNED_APK" ] || [ ! -s "$SIGNED_APK" ]; then
+              echo "ERROR: No signed release APK found!"
+              exit 1
+            fi
+            OUT_APK="release-artifacts/debels-tech-academy-${TAG}-release.apk"
+            cp "$SIGNED_APK" "$OUT_APK"
             cp app/build/outputs/bundle/release/*.aab "release-artifacts/debels-tech-academy-${TAG}.aab"
           else
             "$GRADLE_CMD" :app:assembleDebug --no-daemon --stacktrace \
               -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
-            cp app/build/outputs/apk/debug/*.apk "release-artifacts/debels-tech-academy-${TAG}.apk"
+            SIGNED_APK="$(find app/build/outputs/apk/debug -maxdepth 2 -name '*.apk' | head -n 1)"
+            if [ -z "$SIGNED_APK" ] || [ ! -s "$SIGNED_APK" ]; then
+              echo "ERROR: No debug APK found!"
+              exit 1
+            fi
+            OUT_APK="release-artifacts/debels-tech-academy-${TAG}.apk"
+            cp "$SIGNED_APK" "$OUT_APK"
+          fi
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          BT="$(ls -d "$SDK_ROOT"/build-tools/* 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$BT" ] && [ -x "$BT/apksigner" ]; then
+            "$BT/apksigner" verify --verbose --min-sdk-version 24 --print-certs "$OUT_APK"
+          fi
+          if [ -n "$BT" ] && [ -x "$BT/aapt2" ]; then
+            "$BT/aapt2" dump badging "$OUT_APK" | head -n 10
           fi
           ls -lh release-artifacts/
 
