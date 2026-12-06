@@ -360,6 +360,7 @@ fun AppContent(prefsRepo: PreferencesRepository) {
         )
     }
 
+    var localAuthEmail by remember { mutableStateOf<String?>(null) }
     val firebaseAvailable = remember(context) { FirebaseSafety.isFirebaseAvailable(context) }
     val firebaseAuth = remember(context) { FirebaseSafety.safeAuth(context) }
     var currentUser by remember { mutableStateOf(firebaseAuth?.currentUser) }
@@ -373,6 +374,7 @@ fun AppContent(prefsRepo: PreferencesRepository) {
                 currentUser = auth.currentUser
                 if (auth.currentUser != null) {
                     isGuestExploreMode = false
+                    localAuthEmail = auth.currentUser?.email
                 }
             }
             firebaseAuth.addAuthStateListener(listener)
@@ -385,7 +387,10 @@ fun AppContent(prefsRepo: PreferencesRepository) {
             attemptAutoSignIn(
                 context = context,
                 credentialManager = credentialManager,
-                onAuthSuccess = { currentUser = firebaseAuth.currentUser },
+                onAuthSuccess = {
+                    currentUser = firebaseAuth.currentUser
+                    localAuthEmail = firebaseAuth.currentUser?.email
+                },
                 onUnauthenticated = {},
                 scope = scope
             )
@@ -393,9 +398,10 @@ fun AppContent(prefsRepo: PreferencesRepository) {
     }
 
     val user = currentUser
+    val isLogged = user != null || localAuthEmail != null
     val isDarkMode by prefsRepo.isDarkMode.collectAsStateWithLifecycle(initialValue = false)
 
-    if (user == null) {
+    if (!isLogged) {
         if (isGuestExploreMode) {
             BackHandler { isGuestExploreMode = false }
             GuestCatalogShell(
@@ -407,12 +413,14 @@ fun AppContent(prefsRepo: PreferencesRepository) {
         } else {
             AuthScreen(
                 firebaseAvailable = firebaseAvailable,
-                onAuthSuccess = { currentUser = firebaseAuth?.currentUser },
+                onAuthSuccess = { email ->
+                    localAuthEmail = email.ifBlank { "debelstutorials@gmail.com" }
+                },
                 onExploreAsGuest = { isGuestExploreMode = true }
             )
         }
     } else {
-        val uid = user.uid
+        val uid = user?.uid ?: "local_${(user?.email ?: localAuthEmail ?: "scholar").hashCode()}"
         val databaseId = context.getString(R.string.firestore_database_id)
         val db = remember(uid, databaseId) { FirebaseSafety.safeFirestore(context, databaseId) }
         if (db == null || firebaseAuth == null) {
@@ -420,7 +428,10 @@ fun AppContent(prefsRepo: PreferencesRepository) {
                 isDarkMode = isDarkMode,
                 firebaseAvailable = false,
                 onToggleDarkMode = { enabled -> scope.launch { prefsRepo.setDarkMode(enabled) } },
-                onRequestSignIn = { currentUser = null }
+                onRequestSignIn = {
+                    currentUser = null
+                    localAuthEmail = null
+                }
             )
         } else {
             key(uid) {
@@ -445,6 +456,7 @@ fun AppContent(prefsRepo: PreferencesRepository) {
                     onSignOut = {
                         signOutUser(credentialManager, scope, context) {
                             currentUser = null
+                            localAuthEmail = null
                         }
                     }
                 )

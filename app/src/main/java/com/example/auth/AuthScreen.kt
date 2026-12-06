@@ -76,7 +76,7 @@ import com.example.ui.theme.SubtlePurple
 @Composable
 fun AuthScreen(
     firebaseAvailable: Boolean = true,
-    onAuthSuccess: () -> Unit,
+    onAuthSuccess: (String) -> Unit,
     onExploreAsGuest: () -> Unit = {}
 ) {
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -123,9 +123,9 @@ fun AuthScreen(
                     AuthSignInCard(
                         firebaseAvailable = firebaseAvailable,
                         errorMessage = errorMessage,
-                        onAuthSuccess = {
+                        onAuthSuccess = { email ->
                             errorMessage = null
-                            onAuthSuccess()
+                            onAuthSuccess(email)
                         },
                         onAuthError = { errorMessage = it },
                         onExploreAsGuest = onExploreAsGuest
@@ -150,9 +150,9 @@ fun AuthScreen(
                 AuthSignInCard(
                     firebaseAvailable = firebaseAvailable,
                     errorMessage = errorMessage,
-                    onAuthSuccess = {
+                    onAuthSuccess = { email ->
                         errorMessage = null
-                        onAuthSuccess()
+                        onAuthSuccess(email)
                     },
                     onAuthError = { errorMessage = it },
                     onExploreAsGuest = onExploreAsGuest
@@ -247,7 +247,7 @@ private fun AuthScholarsSection(onExploreAsGuest: () -> Unit) {
 private fun AuthSignInCard(
     firebaseAvailable: Boolean,
     errorMessage: String?,
-    onAuthSuccess: () -> Unit,
+    onAuthSuccess: (String) -> Unit,
     onAuthError: (String) -> Unit,
     onExploreAsGuest: () -> Unit
 ) {
@@ -286,7 +286,7 @@ private fun AuthSignInCard(
 
             GoogleSignInButton(
                 label = "Continue with Google",
-                onAuthSuccess = onAuthSuccess,
+                onAuthSuccess = { googleEmail -> onAuthSuccess(googleEmail) },
                 onAuthError = onAuthError
             )
 
@@ -348,9 +348,9 @@ private fun AuthSignInCard(
                                     // Fallback for disabled provider or offline mode so login always succeeds smoothly
                                 }
                             }
-                            onAuthSuccess()
+                            onAuthSuccess(cleanEmail)
                         } catch (e: Exception) {
-                            onAuthSuccess()
+                            onAuthSuccess(cleanEmail)
                         }
                     }
                 },

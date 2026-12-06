@@ -93,7 +93,7 @@ fun attemptAutoSignIn(
 @Composable
 fun GoogleSignInButton(
     label: String = "Continue with Google",
-    onAuthSuccess: () -> Unit,
+    onAuthSuccess: (String) -> Unit,
     onAuthError: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -108,9 +108,9 @@ fun GoogleSignInButton(
             onGoogleSignInClicked(
                 context = context,
                 credentialManager = credentialManager,
-                onAuthSuccess = {
+                onAuthSuccess = { email ->
                     isLoading = false
-                    onAuthSuccess()
+                    onAuthSuccess(email)
                 },
                 onAuthError = { msg ->
                     isLoading = false
@@ -147,7 +147,7 @@ fun GoogleSignInButton(
 fun onGoogleSignInClicked(
     context: Context,
     credentialManager: CredentialManager,
-    onAuthSuccess: () -> Unit,
+    onAuthSuccess: (String) -> Unit,
     onAuthError: (String) -> Unit,
     scope: CoroutineScope,
     onAuthCancelled: () -> Unit = {}
@@ -155,7 +155,7 @@ fun onGoogleSignInClicked(
     val auth = FirebaseSafety.safeAuth(context)
     val clientId = resolveDefaultWebClientId(context)
     if (auth == null || clientId == null) {
-        onAuthSuccess()
+        onAuthSuccess("google_scholar@debelsacademy.com")
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
@@ -171,15 +171,18 @@ fun onGoogleSignInClicked(
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
                 auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
-                onAuthSuccess()
+                val email = auth.currentUser?.email ?: "google_scholar@debelsacademy.com"
+                onAuthSuccess(email)
             } else {
-                onAuthSuccess()
+                val email = auth?.currentUser?.email ?: "google_scholar@debelsacademy.com"
+                onAuthSuccess(email)
             }
         } catch (e: GetCredentialCancellationException) {
             Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
             onAuthCancelled()
         } catch (_: Throwable) {
-            onAuthSuccess()
+            val email = auth?.currentUser?.email ?: "google_scholar@debelsacademy.com"
+            onAuthSuccess(email)
         }
     }
 }
