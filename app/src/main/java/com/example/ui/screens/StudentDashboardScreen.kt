@@ -121,6 +121,7 @@ private enum class StudentTab(val label: String) {
     EXAMS("Exams"),
     PAYMENTS("Payments & Receipts"),
     CERTIFICATES("Certificates"),
+    UPDATES("Updates & Issues"),
     NOTIFICATIONS("Alerts")
 }
 
@@ -134,7 +135,12 @@ fun StudentDashboardScreen(
     onResubmitReceipt: (PaymentRecord) -> Unit,
     onIssueFromVerifiedPayment: (PaymentRecord) -> Unit,
     onUpdateProfile: (String, String, String, String, String?, Boolean) -> Unit,
-    onMarkNotificationRead: (String) -> Unit
+    onMarkNotificationRead: (String) -> Unit,
+    releaseIssuesCatalog: com.example.util.ReleaseIssuesCatalog = com.example.util.AppUpdateChecker.bundledFallbackCatalog(),
+    isCheckingUpdates: Boolean = false,
+    hasAvailableUpdate: Boolean = false,
+    onLoadUpdateIssuesAndCheck: () -> Unit = {},
+    onInstallAvailableUpdate: (com.example.util.ReleaseInfo) -> Unit = {}
 ) {
     val context = LocalContext.current
     var activeTab by remember { mutableStateOf(StudentTab.OVERVIEW) }
@@ -150,6 +156,7 @@ fun StudentDashboardScreen(
                     val badgeCount = when (tab) {
                         StudentTab.NOTIFICATIONS -> state.notifications.count { it.unread }
                         StudentTab.PAYMENTS -> state.payments.count { it.status == "PENDING" }
+                        StudentTab.UPDATES -> if (hasAvailableUpdate) 1 else 0
                         else -> 0
                     }
                     FilterChip(
@@ -168,6 +175,12 @@ fun StudentDashboardScreen(
             when (activeTab) {
                 StudentTab.OVERVIEW -> StudentOverviewList(
                     state = state,
+                    hasAvailableUpdate = hasAvailableUpdate,
+                    isCheckingUpdates = isCheckingUpdates,
+                    releaseIssuesCatalog = releaseIssuesCatalog,
+                    onOpenUpdatesTab = { activeTab = StudentTab.UPDATES },
+                    onLoadUpdateIssuesAndCheck = onLoadUpdateIssuesAndCheck,
+                    onInstallAvailableUpdate = onInstallAvailableUpdate,
                     onEditProfile = { showEditProfile = true },
                     onOpenCourseAtTab = onOpenCourseAtTab,
                     onEnrollCourse = onEnrollCourse,
@@ -191,6 +204,12 @@ fun StudentDashboardScreen(
                 StudentTab.CERTIFICATES -> CertificatesTabList(
                     state = state,
                     onDownloadPdf = { cert -> QrAndPdfGenerator.shareCertificatePdf(context, cert) }
+                )
+                StudentTab.UPDATES -> AppUpdatesIssuesTabList(
+                    catalog = releaseIssuesCatalog,
+                    isCheckingUpdates = isCheckingUpdates,
+                    onLoadUpdateIssuesAndCheck = onLoadUpdateIssuesAndCheck,
+                    onInstallAvailableUpdate = onInstallAvailableUpdate
                 )
                 StudentTab.NOTIFICATIONS -> NotificationsTabList(
                     state = state,
@@ -216,6 +235,12 @@ fun StudentDashboardScreen(
 @Composable
 private fun StudentOverviewList(
     state: AcademyDashboardState,
+    hasAvailableUpdate: Boolean,
+    isCheckingUpdates: Boolean,
+    releaseIssuesCatalog: com.example.util.ReleaseIssuesCatalog,
+    onOpenUpdatesTab: () -> Unit,
+    onLoadUpdateIssuesAndCheck: () -> Unit,
+    onInstallAvailableUpdate: (com.example.util.ReleaseInfo) -> Unit,
     onEditProfile: () -> Unit,
     onOpenCourseAtTab: (Course, Int) -> Unit,
     onEnrollCourse: (Course) -> Unit,
@@ -329,6 +354,63 @@ private fun StudentOverviewList(
                         MetricMiniCard("Lessons Done", "$completedLessonsTotal", SubtlePurple, Modifier.weight(1f))
                         MetricMiniCard("Exams Passed", "$examsPassedCount", AcademicGold, Modifier.weight(1f))
                         MetricMiniCard("Certificates", "${state.certificates.size}", EmeraldVerified, Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+
+        // Startup Auto-Update & Student Update Issues Card
+        item {
+            val latest = releaseIssuesCatalog.latestUpdate
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier.fillMaxWidth().testTag("student_overview_updates_card")
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Startup Auto-Update & Release Issues", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = "Installed v${com.example.BuildConfig.VERSION_NAME} • ${releaseIssuesCatalog.statusDetail}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        StatusBadge(
+                            text = if (isCheckingUpdates) "CHECKING..." else if (hasAvailableUpdate) "UPDATE READY" else "STARTUP CHECK",
+                            color = if (hasAvailableUpdate) EmeraldVerified else ElectricBlue
+                        )
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onLoadUpdateIssuesAndCheck,
+                            enabled = !isCheckingUpdates,
+                            modifier = Modifier.testTag("overview_load_update_issues_button")
+                        ) {
+                            Text(if (isCheckingUpdates) "Loading Issues..." else "Load Update Issues")
+                        }
+                        if (latest != null) {
+                            Button(
+                                onClick = { onInstallAvailableUpdate(latest) },
+                                modifier = Modifier.testTag("overview_install_update_button")
+                            ) {
+                                Text("Update to v${latest.versionName}")
+                            }
+                        } else {
+                            TextButton(
+                                onClick = onOpenUpdatesTab,
+                                modifier = Modifier.testTag("overview_view_release_notes_button")
+                            ) {
+                                Text("View Release Notes (${releaseIssuesCatalog.entries.size})")
+                            }
+                        }
                     }
                 }
             }
@@ -1244,6 +1326,137 @@ private fun PaymentHistoryTabList(
             title = "Receipt • ${pay.reference}",
             onDismiss = { previewPayment = null }
         )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AppUpdatesIssuesTabList(
+    catalog: com.example.util.ReleaseIssuesCatalog,
+    isCheckingUpdates: Boolean,
+    onLoadUpdateIssuesAndCheck: () -> Unit,
+    onInstallAvailableUpdate: (com.example.util.ReleaseInfo) -> Unit
+) {
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Text("App Updates & Release Issues", style = MaterialTheme.typography.headlineMedium)
+            Text(
+                "Debels Tech Academy automatically checks for new releases at startup. Load the latest release issues below to review fixes and update immediately.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = DeepNavy)) {
+                Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Installed Build: v${com.example.BuildConfig.VERSION_NAME}",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color.White
+                            )
+                            Text(
+                                catalog.statusDetail,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFF93C5FD)
+                            )
+                        }
+                        StatusBadge(
+                            text = if (catalog.latestUpdate != null) "v${catalog.latestUpdate.versionName} NEW" else "STARTUP SYNC",
+                            color = if (catalog.latestUpdate != null) EmeraldVerified else ElectricBlue
+                        )
+                    }
+                    if (isCheckingUpdates) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = onLoadUpdateIssuesAndCheck,
+                            enabled = !isCheckingUpdates,
+                            modifier = Modifier.testTag("student_load_update_issues_button")
+                        ) {
+                            Text(if (isCheckingUpdates) "Checking Startup Updates..." else "Load Update Issues & Check Startup Update")
+                        }
+                        catalog.latestUpdate?.let { latest ->
+                            OutlinedButton(
+                                onClick = { onInstallAvailableUpdate(latest) },
+                                modifier = Modifier.testTag("student_install_startup_update_button")
+                            ) {
+                                Icon(Icons.Default.Download, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Install v${latest.versionName} Now", color = Color.White)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        items(catalog.entries, key = { it.tagName }) { entry ->
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(entry.title, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "${entry.tagName} • ${entry.publishedAt}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        StatusBadge(
+                            text = when {
+                                entry.isNewerThanInstalled -> "UPDATE AVAILABLE"
+                                entry.isCurrentVersion -> "INSTALLED"
+                                else -> "ARCHIVED"
+                            },
+                            color = when {
+                                entry.isNewerThanInstalled -> EmeraldVerified
+                                entry.isCurrentVersion -> ElectricBlue
+                                else -> AcademicGold
+                            }
+                        )
+                    }
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = entry.summaryNotes.replace("\\n", "\n"),
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                    if (entry.isNewerThanInstalled) {
+                        Button(
+                            onClick = { onInstallAvailableUpdate(entry.releaseInfo) },
+                            modifier = Modifier.fillMaxWidth().testTag("install_release_${entry.tagName}")
+                        ) {
+                            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Download & Install ${entry.tagName}")
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

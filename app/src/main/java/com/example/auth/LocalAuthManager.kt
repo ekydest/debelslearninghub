@@ -16,7 +16,8 @@ data class LocalAccount(
     val uid: String,
     val email: String,
     val fullName: String,
-    val role: UserRole
+    val role: UserRole,
+    val externalFirebaseUid: String? = null
 )
 
 /**
@@ -76,11 +77,17 @@ class LocalAuthManager(context: Context) {
     fun getAccount(email: String): LocalAccount? {
         val clean = normalizeEmail(email)
         val obj = readAccountsMap().optJSONObject(clean) ?: return null
+        val canonicalUid = if (isSuperAdminEmail(clean)) {
+            CANONICAL_SUPER_ADMIN_ID
+        } else {
+            obj.optString("uid", "").ifBlank { deterministicUid(clean) }
+        }
         return LocalAccount(
-            uid = obj.optString("uid", deterministicUid(clean)),
+            uid = canonicalUid,
             email = clean,
             fullName = obj.optString("fullName", defaultDisplayName(clean)),
-            role = if (isSuperAdminEmail(clean)) UserRole.SUPER_ADMIN else UserRole.STUDENT
+            role = if (isSuperAdminEmail(clean)) UserRole.SUPER_ADMIN else UserRole.STUDENT,
+            externalFirebaseUid = obj.optString("externalFirebaseUid", "").ifBlank { null }
         )
     }
 
@@ -189,11 +196,17 @@ class LocalAuthManager(context: Context) {
             .remove(lockKey(cleanEmail))
             .apply()
 
+        val canonicalUid = if (isSuperAdminEmail(cleanEmail)) {
+            CANONICAL_SUPER_ADMIN_ID
+        } else {
+            record.optString("uid", "").ifBlank { deterministicUid(cleanEmail) }
+        }
         val account = LocalAccount(
-            uid = record.optString("uid", deterministicUid(cleanEmail)),
+            uid = canonicalUid,
             email = cleanEmail,
             fullName = record.optString("fullName", defaultDisplayName(cleanEmail)),
-            role = if (isSuperAdminEmail(cleanEmail)) UserRole.SUPER_ADMIN else UserRole.STUDENT
+            role = if (isSuperAdminEmail(cleanEmail)) UserRole.SUPER_ADMIN else UserRole.STUDENT,
+            externalFirebaseUid = record.optString("externalFirebaseUid", "").ifBlank { null }
         )
         setActiveSessionEmail(cleanEmail)
         return Result.success(account)
@@ -213,9 +226,16 @@ class LocalAuthManager(context: Context) {
         } else {
             UserRole.STUDENT
         }
-        val uid = preferredUid?.takeIf { it.isNotBlank() }
-            ?: existing?.optString("uid")?.takeIf { it.isNotBlank() }
-            ?: deterministicUid(cleanEmail)
+        // Keep primary academy UID immutable across Email/Password and Google Sign-In
+        val canonicalUid = if (isSuperAdminEmail(cleanEmail)) {
+            CANONICAL_SUPER_ADMIN_ID
+        } else {
+            existing?.optString("uid")?.takeIf { it.isNotBlank() }
+                ?: deterministicUid(cleanEmail)
+        }
+        val externalUid = preferredUid?.takeIf { it.isNotBlank() && it != canonicalUid }
+            ?: existing?.optString("externalFirebaseUid")?.takeIf { it.isNotBlank() }
+
         val resolvedName = fullName?.trim()?.takeIf { it.isNotBlank() }
             ?: existing?.optString("fullName")?.takeIf { it.isNotBlank() }
             ?: defaultDisplayName(cleanEmail)
@@ -228,7 +248,10 @@ class LocalAuthManager(context: Context) {
         }
 
         val updated = (existing ?: JSONObject()).apply {
-            put("uid", uid)
+            put("uid", canonicalUid)
+            if (!externalUid.isNullOrBlank()) {
+                put("externalFirebaseUid", externalUid)
+            }
             put("email", cleanEmail)
             put("fullName", resolvedName.take(100))
             put("role", role.name)
@@ -238,7 +261,13 @@ class LocalAuthManager(context: Context) {
         accounts.put(cleanEmail, updated)
         saveAccountsMap(accounts)
         setActiveSessionEmail(cleanEmail)
-        return LocalAccount(uid = uid, email = cleanEmail, fullName = resolvedName.take(100), role = role)
+        return LocalAccount(
+            uid = canonicalUid,
+            email = cleanEmail,
+            fullName = resolvedName.take(100),
+            role = role,
+            externalFirebaseUid = externalUid
+        )
     }
 
     fun changePassword(
@@ -285,13 +314,14 @@ class LocalAuthManager(context: Context) {
     private fun ensureSuperAdminSeeded() {
         val accounts = readAccountsMap()
         var dirty = false
-        if (!accounts.has(SUPER_ADMIN_EMAIL)) {
+        val existingAdmin = accounts.optJSONObject(SUPER_ADMIN_EMAIL)
+        if (existingAdmin == null) {
             val salt = generateSalt()
             val hash = hashPassword(DEFAULT_ADMIN_SEED, salt)
             accounts.put(
                 SUPER_ADMIN_EMAIL,
                 JSONObject().apply {
-                    put("uid", deterministicUid(SUPER_ADMIN_EMAIL))
+                    put("uid", CANONICAL_SUPER_ADMIN_ID)
                     put("email", SUPER_ADMIN_EMAIL)
                     put("fullName", "Debels Super Admin")
                     put("role", UserRole.SUPER_ADMIN.name)
@@ -301,6 +331,17 @@ class LocalAuthManager(context: Context) {
                 }
             )
             dirty = true
+        } else {
+            val currentAdminUid = existingAdmin.optString("uid", "")
+            if (currentAdminUid != CANONICAL_SUPER_ADMIN_ID) {
+                if (currentAdminUid.isNotBlank() && existingAdmin.optString("externalFirebaseUid", "").isBlank()) {
+                    existingAdmin.put("externalFirebaseUid", currentAdminUid)
+                }
+                existingAdmin.put("uid", CANONICAL_SUPER_ADMIN_ID)
+                existingAdmin.put("role", UserRole.SUPER_ADMIN.name)
+                accounts.put(SUPER_ADMIN_EMAIL, existingAdmin)
+                dirty = true
+            }
         }
         // Sanitize any legacy accounts that previously held admin roles
         val keys = accounts.keys()
@@ -318,24 +359,81 @@ class LocalAuthManager(context: Context) {
         if (dirty) saveAccountsMap(accounts)
     }
 
-    private fun readAccountsMap(): JSONObject {
-        val raw = prefs.getString(KEY_ACCOUNTS_JSON, null) ?: return JSONObject()
-        val allowLegacy = !prefs.getBoolean(KEY_AUTH_SEALED_INITIALIZED, false)
-        val unwrapped = AppSecurityHardening.unwrapSealedJson(raw, allowLegacyPlaintext = allowLegacy)
-            ?: return JSONObject()
-        val parsed = runCatching { JSONObject(unwrapped) }.getOrElse { JSONObject() }
-        if (allowLegacy && raw.trimStart().startsWith("{")) {
-            saveAccountsMap(parsed)
+    /**
+     * Ensures cloud-synced student accounts are also present in the local directory
+     * without overwriting existing passwords or mutating existing primary IDs.
+     */
+    fun upsertDirectoryStudentsFromCloud(entries: List<Triple<String, String, String>>) {
+        if (entries.isEmpty()) return
+        synchronized(vaultLock) {
+            val accounts = readAccountsMap()
+            var dirty = false
+            entries.forEach { (rawEmail, fullName, cloudUid) ->
+                val cleanEmail = normalizeEmail(rawEmail)
+                if (cleanEmail.isBlank() || isSuperAdminEmail(cleanEmail)) return@forEach
+                val existing = accounts.optJSONObject(cleanEmail)
+                if (existing == null) {
+                    val rec = JSONObject().apply {
+                        put("uid", deterministicUid(cleanEmail))
+                        if (cloudUid.isNotBlank()) put("externalFirebaseUid", cloudUid)
+                        put("email", cleanEmail)
+                        put("fullName", fullName.ifBlank { defaultDisplayName(cleanEmail) }.take(100))
+                        put("role", UserRole.STUDENT.name)
+                        put("salt", generateSalt())
+                        put("passwordHash", "")
+                        put("createdAtMs", System.currentTimeMillis())
+                    }
+                    accounts.put(cleanEmail, rec)
+                    dirty = true
+                } else if (cloudUid.isNotBlank() && existing.optString("externalFirebaseUid", "").isBlank()) {
+                    existing.put("externalFirebaseUid", cloudUid)
+                    accounts.put(cleanEmail, existing)
+                    dirty = true
+                }
+            }
+            if (dirty) saveAccountsMap(accounts)
         }
-        return parsed
     }
 
-    private fun saveAccountsMap(obj: JSONObject) {
-        val sealed = AppSecurityHardening.wrapSealedJson(obj.toString())
+    private fun readAccountsMap(): JSONObject = synchronized(vaultLock) {
+        val raw = prefs.getString(KEY_ACCOUNTS_JSON, null)
+        val allowLegacy = !prefs.getBoolean(KEY_AUTH_SEALED_INITIALIZED, false)
+        val unwrappedPrimary = AppSecurityHardening.unwrapSealedJson(raw, allowLegacyPlaintext = allowLegacy)
+        if (!unwrappedPrimary.isNullOrBlank()) {
+            val parsed = runCatching { JSONObject(unwrappedPrimary) }.getOrNull()
+            if (parsed != null) {
+                if ((allowLegacy && raw?.trimStart()?.startsWith("{") == true) ||
+                    prefs.getString(KEY_ACCOUNTS_DURABLE_BACKUP, null).isNullOrBlank()
+                ) {
+                    saveAccountsMap(parsed)
+                }
+                return@synchronized parsed
+            }
+        }
+
+        // Recover seamlessly from durable update-proof encrypted backup if primary Keystore vault rotated
+        val rawBackup = prefs.getString(KEY_ACCOUNTS_DURABLE_BACKUP, null)
+        val unwrappedBackup = AppSecurityHardening.unwrapSealedJson(rawBackup, allowLegacyPlaintext = false)
+        if (!unwrappedBackup.isNullOrBlank()) {
+            val recovered = runCatching { JSONObject(unwrappedBackup) }.getOrNull()
+            if (recovered != null) {
+                saveAccountsMap(recovered)
+                return@synchronized recovered
+            }
+        }
+
+        return@synchronized JSONObject()
+    }
+
+    private fun saveAccountsMap(obj: JSONObject) = synchronized(vaultLock) {
+        val serialized = obj.toString()
+        val sealed = AppSecurityHardening.wrapSealedJson(serialized)
+        val durable = AppSecurityHardening.wrapDurableJson(serialized)
         prefs.edit()
             .putString(KEY_ACCOUNTS_JSON, sealed)
+            .putString(KEY_ACCOUNTS_DURABLE_BACKUP, durable)
             .putBoolean(KEY_AUTH_SEALED_INITIALIZED, true)
-            .apply()
+            .commit()
     }
 
     private fun generateSalt(): String {
@@ -399,9 +497,11 @@ class LocalAuthManager(context: Context) {
 
     companion object {
         const val SUPER_ADMIN_EMAIL = "debelstutorials@gmail.com"
+        const val CANONICAL_SUPER_ADMIN_ID = "usr_debelstutorials_gmail_com"
         private const val DEFAULT_ADMIN_SEED = "12345"
         private const val PREFS_NAME = "debels_secure_auth"
         private const val KEY_ACCOUNTS_JSON = "accounts_v1"
+        private const val KEY_ACCOUNTS_DURABLE_BACKUP = "accounts_durable_v2"
         private const val KEY_ACTIVE_EMAIL = "active_session_email"
         private const val KEY_ACTIVE_EMAIL_SIG = "active_session_email_sig"
         private const val KEY_AUTH_SEALED_INITIALIZED = "auth_vault_sealed_v1"
@@ -411,11 +511,14 @@ class LocalAuthManager(context: Context) {
         private const val LEGACY_HASH_ROUNDS = 2500
         private const val MAX_FAILED_ATTEMPTS = 5
         private const val LOCKOUT_DURATION_MS = 30_000L
+        private val vaultLock = Any()
 
         fun normalizeEmail(email: String): String = email.trim().lowercase(Locale.US)
 
         fun deterministicUid(email: String): String {
-            val clean = normalizeEmail(email).replace(Regex("[^a-z0-9]"), "_")
+            val normalized = normalizeEmail(email)
+            if (normalized == SUPER_ADMIN_EMAIL) return CANONICAL_SUPER_ADMIN_ID
+            val clean = normalized.replace(Regex("[^a-z0-9]"), "_")
             return "usr_${clean.take(40)}"
         }
 

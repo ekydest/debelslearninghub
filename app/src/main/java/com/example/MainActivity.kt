@@ -162,7 +162,9 @@ class MainActivity : ComponentActivity() {
                         enter = fadeIn(),
                         exit = fadeOut()
                     ) {
-                        DebelsSplashScreen()
+                        DebelsSplashScreen(
+                            startupStatus = "Checking startup updates & release notes..."
+                        )
                     }
                 }
             }
@@ -171,7 +173,9 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun DebelsSplashScreen() {
+private fun DebelsSplashScreen(
+    startupStatus: String = "Checking startup updates..."
+) {
     var started by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { started = true }
 
@@ -328,7 +332,14 @@ private fun DebelsSplashScreen() {
                     .height(4.dp)
                     .clip(RoundedCornerShape(50.dp))
             )
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = startupStatus,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFF93C5FD),
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(6.dp))
         }
     }
 }
@@ -350,6 +361,10 @@ fun AppContent(prefsRepo: PreferencesRepository) {
 
     val lifecycleOwner = LocalLifecycleOwner.current
     var releaseInfo by remember { mutableStateOf<com.example.util.ReleaseInfo?>(null) }
+    var releaseIssuesCatalog by remember {
+        mutableStateOf(com.example.util.AppUpdateChecker.bundledFallbackCatalog(BuildConfig.VERSION_NAME))
+    }
+    var isCheckingUpdates by remember { mutableStateOf(false) }
     var showUpdateDialog by remember { mutableStateOf(false) }
     var isDownloadingUpdate by remember { mutableStateOf(false) }
     var downloadProgress by remember { mutableStateOf(0f) }
@@ -358,26 +373,37 @@ fun AppContent(prefsRepo: PreferencesRepository) {
     var needsInstallPerm by remember { mutableStateOf(false) }
     var downloadedApkFile by remember { mutableStateOf<java.io.File?>(null) }
 
-    suspend fun performAutoUpdateCheck(force: Boolean) {
-        if (!force && !com.example.util.AppUpdateChecker.shouldAutoCheckOnResume(context)) return
-        val info = com.example.util.AppUpdateChecker.checkForUpdate(BuildConfig.VERSION_NAME)
-        com.example.util.AppUpdateChecker.recordCheckCompleted(context)
-        if (info != null) {
-            releaseInfo = info
-            if (force || !com.example.util.AppUpdateChecker.isVersionSkipped(context, info.versionName)) {
-                showUpdateDialog = true
+    suspend fun performStartupAndIssuesCheck(force: Boolean, isStartup: Boolean) {
+        if (!force && !isStartup && !com.example.util.AppUpdateChecker.shouldAutoCheckOnResume(context)) return
+        isCheckingUpdates = true
+        try {
+            if (force) {
+                com.example.util.AppUpdateChecker.clearSkippedVersion(context)
             }
-        } else if (force) {
-            android.widget.Toast.makeText(
-                context,
-                "Debels Tech Academy v${BuildConfig.VERSION_NAME} is up to date.",
-                android.widget.Toast.LENGTH_SHORT
-            ).show()
+            val catalog = com.example.util.AppUpdateChecker.fetchReleaseIssuesAndUpdates(BuildConfig.VERSION_NAME)
+            releaseIssuesCatalog = catalog
+            com.example.util.AppUpdateChecker.recordCheckCompleted(context)
+
+            val info = catalog.latestUpdate
+            if (info != null) {
+                releaseInfo = info
+                if (force || isStartup || !com.example.util.AppUpdateChecker.isVersionSkipped(context, info.versionName)) {
+                    showUpdateDialog = true
+                }
+            } else if (force) {
+                android.widget.Toast.makeText(
+                    context,
+                    catalog.statusDetail,
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
+        } finally {
+            isCheckingUpdates = false
         }
     }
 
     LaunchedEffect(Unit) {
-        performAutoUpdateCheck(force = false)
+        performStartupAndIssuesCheck(force = false, isStartup = true)
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -394,7 +420,7 @@ fun AppContent(prefsRepo: PreferencesRepository) {
                             showUpdateDialog = false
                         }
                     } else {
-                        performAutoUpdateCheck(force = false)
+                        performStartupAndIssuesCheck(force = false, isStartup = false)
                     }
                 }
             }
@@ -552,7 +578,7 @@ fun AppContent(prefsRepo: PreferencesRepository) {
                 onCheckUpdates = {
                     val info = releaseInfo
                     if (info != null) showUpdateDialog = true
-                    else scope.launch { performAutoUpdateCheck(force = true) }
+                    else scope.launch { performStartupAndIssuesCheck(force = true, isStartup = false) }
                 },
                 onToggleDarkMode = { enabled -> scope.launch { prefsRepo.setDarkMode(enabled) } },
                 onRequestSignIn = { isGuestExploreMode = false }
@@ -572,17 +598,23 @@ fun AppContent(prefsRepo: PreferencesRepository) {
             )
         }
     } else {
-        val resolvedEmail = activeEmail ?: "scholar@debelsacademy.com"
-        val uid = user?.uid ?: LocalAuthManager.deterministicUid(resolvedEmail)
+        val resolvedEmail = LocalAuthManager.normalizeEmail(activeEmail ?: "scholar@debelsacademy.com")
+        // Keep primary academy UID strictly immutable (especially Admin ID debelstutorials@gmail.com)
+        val uid = if (localAuth.isSuperAdminEmail(resolvedEmail)) {
+            LocalAuthManager.CANONICAL_SUPER_ADMIN_ID
+        } else {
+            localAuth.getAccount(resolvedEmail)?.uid ?: LocalAuthManager.deterministicUid(resolvedEmail)
+        }
+        val cloudUid = user?.uid
         val displayName = user?.displayName?.takeIf { it.isNotBlank() }
             ?: localAuth.getAccount(resolvedEmail)?.fullName
             ?: LocalAuthManager.defaultDisplayName(resolvedEmail)
         val databaseId = context.getString(R.string.firestore_database_id)
-        val db = remember(uid, databaseId) { FirebaseSafety.safeFirestore(context, databaseId) }
+        val db = remember(uid, cloudUid, databaseId) { FirebaseSafety.safeFirestore(context, databaseId) }
 
-        key(uid) {
+        key(uid, cloudUid) {
             val viewModel: AcademyViewModel = viewModel(
-                key = uid,
+                key = "${uid}_${cloudUid ?: "local"}",
                 factory = viewModelFactory {
                     initializer {
                         val app = checkNotNull(this[APPLICATION_KEY])
@@ -597,7 +629,8 @@ fun AppContent(prefsRepo: PreferencesRepository) {
                             currentUserId = uid,
                             currentUserEmail = resolvedEmail,
                             currentUserDisplayName = displayName,
-                            firebaseAuth = firebaseAuth
+                            firebaseAuth = firebaseAuth,
+                            cloudUserId = cloudUid
                         )
                     }
                 }
@@ -605,10 +638,21 @@ fun AppContent(prefsRepo: PreferencesRepository) {
             AuthenticatedAcademyShell(
                 viewModel = viewModel,
                 hasAvailableUpdate = releaseInfo != null,
+                releaseIssuesCatalog = releaseIssuesCatalog,
+                isCheckingUpdates = isCheckingUpdates,
                 onCheckUpdates = {
                     val info = releaseInfo
                     if (info != null) showUpdateDialog = true
-                    else scope.launch { performAutoUpdateCheck(force = true) }
+                    else scope.launch { performStartupAndIssuesCheck(force = true, isStartup = false) }
+                },
+                onLoadUpdateIssuesAndCheck = {
+                    scope.launch { performStartupAndIssuesCheck(force = true, isStartup = false) }
+                },
+                onInstallAvailableUpdate = { targetRelease ->
+                    releaseInfo = targetRelease
+                    updateStatusMessage = null
+                    updateStatusError = false
+                    showUpdateDialog = true
                 },
                 onSignOut = {
                     signOutUser(credentialManager, scope, context) {
@@ -732,7 +776,11 @@ private fun GuestCatalogShell(
 private fun AuthenticatedAcademyShell(
     viewModel: AcademyViewModel,
     hasAvailableUpdate: Boolean = false,
+    releaseIssuesCatalog: com.example.util.ReleaseIssuesCatalog = com.example.util.AppUpdateChecker.bundledFallbackCatalog(),
+    isCheckingUpdates: Boolean = false,
     onCheckUpdates: () -> Unit = {},
+    onLoadUpdateIssuesAndCheck: () -> Unit = {},
+    onInstallAvailableUpdate: (com.example.util.ReleaseInfo) -> Unit = {},
     onSignOut: () -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -920,7 +968,12 @@ private fun AuthenticatedAcademyShell(
                                 onResubmitReceipt = { p -> viewModel.openReceiptResubmitModal(p) },
                                 onIssueFromVerifiedPayment = { p -> viewModel.issueCertificateFromVerifiedPayment(p) },
                                 onUpdateProfile = { n, p, c, b, u, e -> viewModel.updateProfile(n, p, c, b, u, e) },
-                                onMarkNotificationRead = { viewModel.markNotificationRead(it) }
+                                onMarkNotificationRead = { viewModel.markNotificationRead(it) },
+                                releaseIssuesCatalog = releaseIssuesCatalog,
+                                isCheckingUpdates = isCheckingUpdates,
+                                hasAvailableUpdate = hasAvailableUpdate,
+                                onLoadUpdateIssuesAndCheck = onLoadUpdateIssuesAndCheck,
+                                onInstallAvailableUpdate = onInstallAvailableUpdate
                             )
                             AppDestination.INSTRUCTOR -> if (isOfficialSuperAdmin) {
                                 InstructorPortalScreen(
@@ -946,7 +999,12 @@ private fun AuthenticatedAcademyShell(
                                     onResubmitReceipt = { p -> viewModel.openReceiptResubmitModal(p) },
                                     onIssueFromVerifiedPayment = { p -> viewModel.issueCertificateFromVerifiedPayment(p) },
                                     onUpdateProfile = { n, p, c, b, u, e -> viewModel.updateProfile(n, p, c, b, u, e) },
-                                    onMarkNotificationRead = { viewModel.markNotificationRead(it) }
+                                    onMarkNotificationRead = { viewModel.markNotificationRead(it) },
+                                    releaseIssuesCatalog = releaseIssuesCatalog,
+                                    isCheckingUpdates = isCheckingUpdates,
+                                    hasAvailableUpdate = hasAvailableUpdate,
+                                    onLoadUpdateIssuesAndCheck = onLoadUpdateIssuesAndCheck,
+                                    onInstallAvailableUpdate = onInstallAvailableUpdate
                                 )
                             }
                             AppDestination.ADMIN -> if (isOfficialSuperAdmin) {
@@ -993,7 +1051,12 @@ private fun AuthenticatedAcademyShell(
                                     onResubmitReceipt = { p -> viewModel.openReceiptResubmitModal(p) },
                                     onIssueFromVerifiedPayment = { p -> viewModel.issueCertificateFromVerifiedPayment(p) },
                                     onUpdateProfile = { n, p, c, b, u, e -> viewModel.updateProfile(n, p, c, b, u, e) },
-                                    onMarkNotificationRead = { viewModel.markNotificationRead(it) }
+                                    onMarkNotificationRead = { viewModel.markNotificationRead(it) },
+                                    releaseIssuesCatalog = releaseIssuesCatalog,
+                                    isCheckingUpdates = isCheckingUpdates,
+                                    hasAvailableUpdate = hasAvailableUpdate,
+                                    onLoadUpdateIssuesAndCheck = onLoadUpdateIssuesAndCheck,
+                                    onInstallAvailableUpdate = onInstallAvailableUpdate
                                 )
                             }
                         }

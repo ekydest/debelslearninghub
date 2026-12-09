@@ -109,8 +109,12 @@ class AcademyViewModel(
     val currentUserId: String,
     val currentUserEmail: String,
     private val currentUserDisplayName: String?,
-    private val firebaseAuth: FirebaseAuth?
+    private val firebaseAuth: FirebaseAuth?,
+    val cloudUserId: String? = null
 ) : ViewModel() {
+
+    private val effectiveCloudUid: String
+        get() = cloudUserId?.takeIf { it.isNotBlank() } ?: firebaseAuth?.currentUser?.uid ?: currentUserId
 
     private val _bannerMessage = MutableStateFlow<String?>(null)
     private val _errorMessage = MutableStateFlow<String?>(null)
@@ -156,25 +160,36 @@ class AcademyViewModel(
 
     private val localProfileFlow = localStore.observeProfile(currentUserId)
     private val cloudProfileFlow = if (hasFirebaseSession()) {
-        academyRepo?.observeUserProfile(currentUserId)?.safeCatch(null, "profile") ?: flowOf(null)
+        academyRepo?.observeUserProfile(effectiveCloudUid)?.safeCatch(null, "profile") ?: flowOf(null)
     } else {
         flowOf(null)
     }
 
     private val profileFlow: Flow<UserProfile?> = combine(localProfileFlow, cloudProfileFlow) { local, cloud ->
-        val chosen = cloud ?: local
+        val chosen = local ?: cloud
         val resolvedEmail = chosen?.email?.takeIf { it.isNotBlank() } ?: currentUserEmail
         val effectiveRole = if (localAuth.isSuperAdminEmail(resolvedEmail) && localAuth.isSuperAdminEmail(currentUserEmail)) {
             UserRole.SUPER_ADMIN.name
         } else {
             UserRole.STUDENT.name
         }
-        chosen?.copy(
+        val immutableId = if (localAuth.isSuperAdminEmail(resolvedEmail)) {
+            LocalAuthManager.CANONICAL_SUPER_ADMIN_ID
+        } else {
+            currentUserId
+        }
+        (chosen ?: cloud)?.copy(
+            id = immutableId,
+            userId = immutableId,
             email = resolvedEmail,
-            role = effectiveRole
+            role = effectiveRole,
+            fullName = (chosen?.fullName?.takeIf { it.isNotBlank() }
+                ?: cloud?.fullName?.takeIf { it.isNotBlank() }
+                ?: currentUserDisplayName?.takeIf { it.isNotBlank() }
+                ?: LocalAuthManager.defaultDisplayName(resolvedEmail))
         ) ?: UserProfile(
-            id = currentUserId,
-            userId = currentUserId,
+            id = immutableId,
+            userId = immutableId,
             fullName = currentUserDisplayName?.takeIf { it.isNotBlank() } ?: LocalAuthManager.defaultDisplayName(resolvedEmail),
             email = resolvedEmail,
             role = effectiveRole
@@ -271,13 +286,13 @@ class AcademyViewModel(
         if (!hasFirebaseSession() || cloud.isEmpty()) local else (cloud + local).distinctBy(key)
 
     private val studentDataFlow: Flow<StudentBundle> = combine(
-        academyRepo?.takeIf { hasFirebaseSession() }?.observeEnrollments(currentUserId)?.safeCatch(emptyList(), "enrollments") ?: flowOf(emptyList<Enrollment>()),
-        academyRepo?.takeIf { hasFirebaseSession() }?.observeLessonProgress(currentUserId)?.safeCatch(emptyList(), "progress") ?: flowOf(emptyList<LessonProgress>()),
-        academyRepo?.takeIf { hasFirebaseSession() }?.observeNotifications(currentUserId)?.safeCatch(emptyList(), "notifications") ?: flowOf(emptyList<NotificationItem>()),
-        academyRepo?.takeIf { hasFirebaseSession() }?.observeUserLabSubmissions(currentUserId)?.safeCatch(emptyList(), "labSubs") ?: flowOf(emptyList<LabSubmission>()),
-        academyRepo?.takeIf { hasFirebaseSession() }?.observeUserExamAttempts(currentUserId)?.safeCatch(emptyList(), "examAttempts") ?: flowOf(emptyList<ExamAttempt>()),
-        academyRepo?.takeIf { hasFirebaseSession() }?.observeUserPayments(currentUserId)?.safeCatch(emptyList(), "payments") ?: flowOf(emptyList<PaymentRecord>()),
-        academyRepo?.takeIf { hasFirebaseSession() }?.observeUserCertificates(currentUserId)?.safeCatch(emptyList(), "certs") ?: flowOf(emptyList<CertificateRecord>()),
+        academyRepo?.takeIf { hasFirebaseSession() }?.observeEnrollments(effectiveCloudUid)?.safeCatch(emptyList(), "enrollments") ?: flowOf(emptyList<Enrollment>()),
+        academyRepo?.takeIf { hasFirebaseSession() }?.observeLessonProgress(effectiveCloudUid)?.safeCatch(emptyList(), "progress") ?: flowOf(emptyList<LessonProgress>()),
+        academyRepo?.takeIf { hasFirebaseSession() }?.observeNotifications(effectiveCloudUid)?.safeCatch(emptyList(), "notifications") ?: flowOf(emptyList<NotificationItem>()),
+        academyRepo?.takeIf { hasFirebaseSession() }?.observeUserLabSubmissions(effectiveCloudUid)?.safeCatch(emptyList(), "labSubs") ?: flowOf(emptyList<LabSubmission>()),
+        academyRepo?.takeIf { hasFirebaseSession() }?.observeUserExamAttempts(effectiveCloudUid)?.safeCatch(emptyList(), "examAttempts") ?: flowOf(emptyList<ExamAttempt>()),
+        academyRepo?.takeIf { hasFirebaseSession() }?.observeUserPayments(effectiveCloudUid)?.safeCatch(emptyList(), "payments") ?: flowOf(emptyList<PaymentRecord>()),
+        academyRepo?.takeIf { hasFirebaseSession() }?.observeUserCertificates(effectiveCloudUid)?.safeCatch(emptyList(), "certs") ?: flowOf(emptyList<CertificateRecord>()),
         localStore.observeEnrollments(currentUserId),
         localStore.observeLessonProgress(currentUserId),
         localStore.observeNotifications(currentUserId),
@@ -306,6 +321,51 @@ class AcademyViewModel(
         StudentBundle(enr, prog, notifs, labs, exams, pays, certs, unitActivityResponses)
     }
 
+    private fun mergeDirectoryUsers(cloudUsers: List<UserProfile>, localUsers: List<UserProfile>): List<UserProfile> {
+        if (cloudUsers.isNotEmpty()) {
+            localStore.mergeCloudUsers(cloudUsers)
+        }
+        val combined = linkedMapOf<String, UserProfile>()
+        (localUsers + cloudUsers).forEach { rawUser ->
+            val cleanEmail = LocalAuthManager.normalizeEmail(rawUser.email)
+            val key = cleanEmail.ifBlank { rawUser.userId }
+            if (key.isBlank()) return@forEach
+            val isAdmin = localAuth.isSuperAdminEmail(cleanEmail)
+            val canonicalId = if (isAdmin) {
+                LocalAuthManager.CANONICAL_SUPER_ADMIN_ID
+            } else {
+                combined[key]?.userId ?: LocalAuthManager.deterministicUid(cleanEmail).takeIf { cleanEmail.isNotBlank() } ?: rawUser.userId
+            }
+            val effectiveRole = if (isAdmin) UserRole.SUPER_ADMIN.name else UserRole.STUDENT.name
+            val existing = combined[key]
+            combined[key] = if (existing == null) {
+                rawUser.copy(
+                    id = canonicalId,
+                    userId = canonicalId,
+                    email = cleanEmail.ifBlank { rawUser.email },
+                    role = effectiveRole,
+                    fullName = rawUser.fullName.ifBlank { LocalAuthManager.defaultDisplayName(cleanEmail) }
+                )
+            } else {
+                existing.copy(
+                    id = canonicalId,
+                    userId = canonicalId,
+                    email = cleanEmail.ifBlank { existing.email },
+                    role = effectiveRole,
+                    fullName = existing.fullName.ifBlank { rawUser.fullName },
+                    country = existing.country.ifBlank { rawUser.country },
+                    accountStatus = rawUser.accountStatus.ifBlank { existing.accountStatus },
+                    streakDays = maxOf(existing.streakDays, rawUser.streakDays),
+                    achievementPoints = maxOf(existing.achievementPoints, rawUser.achievementPoints)
+                )
+            }
+        }
+        return combined.values.sortedWith(
+            compareByDescending<UserProfile> { localAuth.isSuperAdminEmail(it.email) }
+                .thenBy { LocalAuthManager.normalizeEmail(it.email) }
+        )
+    }
+
     private val adminBundleFlow: Flow<AdminBundle> = roleFlow.flatMapLatest { role ->
         when (role) {
             UserRole.ADMIN, UserRole.SUPER_ADMIN -> combine(
@@ -326,7 +386,7 @@ class AcademyViewModel(
             ) { arr ->
                 @Suppress("UNCHECKED_CAST")
                 AdminBundle(
-                    users = mergeByKey(arr[0] as List<UserProfile>, arr[7] as List<UserProfile>) { it.userId.ifBlank { it.email } },
+                    users = mergeDirectoryUsers(arr[0] as List<UserProfile>, arr[7] as List<UserProfile>),
                     payments = mergeByKey(arr[1] as List<PaymentRecord>, arr[8] as List<PaymentRecord>) { it.reference },
                     certificates = mergeByKey(arr[2] as List<CertificateRecord>, arr[9] as List<CertificateRecord>) { it.certificateNumber },
                     labSubs = mergeByKey(arr[3] as List<LabSubmission>, arr[10] as List<LabSubmission>) { it.id.ifBlank { "${it.userId}_${it.labId}" } },
@@ -336,8 +396,8 @@ class AcademyViewModel(
                 )
             }
             UserRole.INSTRUCTOR -> combine(
-                adminRepo?.takeIf { hasFirebaseSession() }?.observeInstructorLabSubmissions(currentUserId)?.safeCatch(emptyList(), "instLabs") ?: flowOf(emptyList<LabSubmission>()),
-                adminRepo?.takeIf { hasFirebaseSession() }?.observeInstructorExamAttempts(currentUserId)?.safeCatch(emptyList(), "instExams") ?: flowOf(emptyList<ExamAttempt>()),
+                adminRepo?.takeIf { hasFirebaseSession() }?.observeInstructorLabSubmissions(effectiveCloudUid)?.safeCatch(emptyList(), "instLabs") ?: flowOf(emptyList<LabSubmission>()),
+                adminRepo?.takeIf { hasFirebaseSession() }?.observeInstructorExamAttempts(effectiveCloudUid)?.safeCatch(emptyList(), "instExams") ?: flowOf(emptyList<ExamAttempt>()),
                 localStore.observeAllLabSubmissions(),
                 localStore.observeAllExamAttempts()
             ) { cLabs, cExams, lLabs, lExams ->

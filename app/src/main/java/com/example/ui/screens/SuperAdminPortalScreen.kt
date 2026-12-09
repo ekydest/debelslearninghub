@@ -180,7 +180,7 @@ private fun AdminOverviewTab(
                     Column {
                         Text("${state.role.name} Control Center", style = MaterialTheme.typography.headlineMedium)
                         Text(
-                            text = "${state.profile?.email?.ifBlank { "debelstutorials@gmail.com" } ?: "debelstutorials@gmail.com"}",
+                            text = "${state.profile?.email?.ifBlank { "debelstutorials@gmail.com" } ?: "debelstutorials@gmail.com"} • ID: ${state.profile?.userId?.ifBlank { com.example.auth.LocalAuthManager.CANONICAL_SUPER_ADMIN_ID } ?: com.example.auth.LocalAuthManager.CANONICAL_SUPER_ADMIN_ID}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -404,7 +404,7 @@ private fun AdminUsersTab(
                 )
             }
         }
-        items(state.adminUsers, key = { it.userId }) { u ->
+        items(state.adminUsers, key = { it.email.lowercase().ifBlank { it.userId } }) { u ->
             val isOfficialAdmin = u.email.equals("debelstutorials@gmail.com", ignoreCase = true)
             val displayRole = if (isOfficialAdmin) UserRole.SUPER_ADMIN.name else UserRole.STUDENT.name
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
@@ -413,6 +413,11 @@ private fun AdminUsersTab(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(u.fullName, style = MaterialTheme.typography.titleMedium)
                             Text("${u.email} • ${u.country}", style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                "Account ID: ${u.userId}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                         StatusBadge("$displayRole / ${u.accountStatus}", if (u.accountStatus == "ACTIVE") EmeraldVerified else CrimsonAlert)
                     }

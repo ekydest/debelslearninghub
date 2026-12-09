@@ -140,4 +140,94 @@ class ExampleUnitTest {
         assertFalse(com.example.security.AppSecurityHardening.verifyOfficialWebsiteUrl("http://debelsictsolutions.com.ng"))
         assertFalse(com.example.security.AppSecurityHardening.verifyOfficialWebsiteUrl("https://evil.com/?next=debelsictsolutions.com.ng"))
     }
+
+    @Test
+    fun durable_vault_survives_round_trip_and_rejects_tampering() {
+        val sample = """{"users":{"usr_debelstutorials_gmail_com":{"email":"debelstutorials@gmail.com"}},"students":2}"""
+        val durable = com.example.security.AppSecurityHardening.wrapDurableJson(sample)
+        assertEquals(sample, com.example.security.AppSecurityHardening.unwrapSealedJson(durable, allowLegacyPlaintext = false))
+
+        val corrupted = durable.dropLast(3) + "XYZ"
+        assertEquals(null, com.example.security.AppSecurityHardening.unwrapSealedJson(corrupted, allowLegacyPlaintext = false))
+    }
+
+    @Test
+    fun canonicalize_snapshot_locks_admin_id_and_preserves_all_students_across_alias_uids() {
+        assertEquals("usr_debelstutorials_gmail_com", LocalAuthManager.CANONICAL_SUPER_ADMIN_ID)
+        assertEquals(LocalAuthManager.CANONICAL_SUPER_ADMIN_ID, LocalAuthManager.deterministicUid("DebelsTutorials@gmail.com"))
+
+        val randomGoogleAdminUid = "firebase_uid_98765_random"
+        val studentOneCanonical = LocalAuthManager.deterministicUid("ada.student@gmail.com")
+        val studentOneAlias = "firebase_student_alias_1"
+        val studentTwoCanonical = LocalAuthManager.deterministicUid("tunde.student@gmail.com")
+
+        val snap = com.example.data.local.LocalLmsSnapshot(
+            users = mapOf(
+                randomGoogleAdminUid to com.example.data.model.UserProfile(
+                    id = randomGoogleAdminUid,
+                    userId = randomGoogleAdminUid,
+                    fullName = "Debels Admin",
+                    email = "debelstutorials@gmail.com",
+                    role = com.example.data.model.UserRole.STUDENT.name
+                ),
+                studentOneAlias to com.example.data.model.UserProfile(
+                    id = studentOneAlias,
+                    userId = studentOneAlias,
+                    fullName = "Ada Student",
+                    email = "ada.student@gmail.com",
+                    role = com.example.data.model.UserRole.STUDENT.name
+                ),
+                studentTwoCanonical to com.example.data.model.UserProfile(
+                    id = studentTwoCanonical,
+                    userId = studentTwoCanonical,
+                    fullName = "Tunde Student",
+                    email = "tunde.student@gmail.com",
+                    role = com.example.data.model.UserRole.STUDENT.name
+                )
+            ),
+            enrollmentsByUser = mapOf(
+                studentOneAlias to listOf(
+                    com.example.data.model.Enrollment(
+                        id = "enr_1",
+                        userId = studentOneAlias,
+                        courseId = "course_b1",
+                        progressPercent = 60L
+                    )
+                )
+            ),
+            payments = listOf(
+                com.example.data.model.PaymentRecord(
+                    id = "pay_1",
+                    userId = studentOneAlias,
+                    studentName = "Ada Student",
+                    studentEmail = "ada.student@gmail.com",
+                    courseId = "course_b1",
+                    courseTitle = "Programming",
+                    amountNgn = 5000L
+                )
+            )
+        )
+
+        val canonical = com.example.data.local.LocalLmsStore.canonicalizeSnapshot(snap)
+        assertEquals(3, canonical.users.size)
+        val admin = canonical.users[LocalAuthManager.CANONICAL_SUPER_ADMIN_ID]
+        assertTrue(admin != null)
+        assertEquals(com.example.data.model.UserRole.SUPER_ADMIN.name, admin?.role)
+        assertEquals(LocalAuthManager.CANONICAL_SUPER_ADMIN_ID, admin?.userId)
+
+        assertTrue(canonical.users.containsKey(studentOneCanonical))
+        assertTrue(canonical.users.containsKey(studentTwoCanonical))
+        assertEquals(studentOneCanonical, canonical.enrollmentsByUser[studentOneCanonical]?.firstOrNull()?.userId)
+        assertEquals(studentOneCanonical, canonical.payments.firstOrNull()?.userId)
+    }
+
+    @Test
+    fun release_issues_catalog_provides_current_version_fallback() {
+        val fallback = com.example.util.AppUpdateChecker.bundledFallbackCatalog("1.1.3")
+        assertTrue(fallback.isOfflineFallback)
+        assertEquals(1, fallback.entries.size)
+        assertEquals("v1.1.3", fallback.entries.first().tagName)
+        assertTrue(fallback.entries.first().isCurrentVersion)
+        assertFalse(fallback.entries.first().isNewerThanInstalled)
+    }
 }

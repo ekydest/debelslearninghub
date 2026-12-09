@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.1.3 — Immutable Admin ID, Update-Safe Student Database & Student Release Issues Loader
+
+### What's New
+- **Immutable Super Admin ID (`usr_debelstutorials_gmail_com`):** Locked `debelstutorials@gmail.com` to one permanent canonical ID across Email/Password login, Google Sign-In, local storage, and Admin Portal displays while keeping Firebase Cloud Firestore rules parity.
+- **Zero-Loss Student Persistence Across Updates:** Added secondary durable AES-256-GCM vault backups, atomic `.tmp` + `.bak` file rotation, automatic alias UID migration, and bidirectional Cloud/Local student directory merging so installing updates never deletes registered students, enrollments, payments, or certificates.
+- **Startup Auto-Update Check & Student "Updates & Issues" Tab:** Runs automatic startup update and release-issue checks on every cold launch (including status on the splash screen) and adds a dedicated **Updates & Issues** section inside the Student Portal to load release fixes and install updates directly.
+
 ## v1.1.2 — Installable Package Reliability Fix & Clickable Official Website Link Above Footer
 
 ### What's New

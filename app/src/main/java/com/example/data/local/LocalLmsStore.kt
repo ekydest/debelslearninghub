@@ -67,6 +67,8 @@ class LocalLmsStore(context: Context) {
 
     private val appContext = context.applicationContext
     private val storeFile = File(appContext.filesDir, "debels_lms_store_v1.json")
+    private val backupStoreFile = File(appContext.filesDir, "debels_lms_store_v1.json.bak")
+    private val durableStoreFile = File(appContext.filesDir, "debels_lms_store_durable_v2.bak")
     private val vaultPrefs = appContext.getSharedPreferences("debels_lms_vault_meta", Context.MODE_PRIVATE)
     private val localAuth = LocalAuthManager(appContext)
     private val lock = Any()
@@ -151,45 +153,63 @@ class LocalLmsStore(context: Context) {
         _snapshot.map { it.completedUnitActivitiesByUser[userId].orEmpty() }
 
     fun ensureUserBootstrapped(userId: String, email: String, displayName: String?): UserProfile {
-        return updateSnapshot { snap ->
+        return updateSnapshot { rawSnap ->
+            val snap = canonicalizeSnapshot(rawSnap)
             val users = snap.users.toMutableMap()
-            // Sync any registered LocalAuth accounts into admin users directory
+            val emailToKey = mutableMapOf<String, String>()
+            users.forEach { (k, u) ->
+                val clean = LocalAuthManager.normalizeEmail(u.email)
+                if (clean.isNotBlank()) emailToKey[clean] = k
+            }
+
+            // Merge any registered LocalAuth accounts into admin users directory without creating duplicates
             localAuth.getAllAccounts().forEach { acct ->
-                val acctId = if (LocalAuthManager.normalizeEmail(acct.email) == LocalAuthManager.normalizeEmail(email)) {
-                    userId
+                val cleanAcctEmail = LocalAuthManager.normalizeEmail(acct.email)
+                val targetId = if (localAuth.isSuperAdminEmail(cleanAcctEmail)) {
+                    LocalAuthManager.CANONICAL_SUPER_ADMIN_ID
                 } else {
-                    acct.uid
+                    emailToKey[cleanAcctEmail] ?: acct.uid
                 }
-                if (!users.containsKey(acctId)) {
-                    users[acctId] = UserProfile(
-                        id = acctId,
-                        userId = acctId,
+                if (!users.containsKey(targetId)) {
+                    users[targetId] = UserProfile(
+                        id = targetId,
+                        userId = targetId,
                         fullName = acct.fullName,
-                        email = acct.email,
+                        email = cleanAcctEmail,
                         country = "Nigeria",
-                        bio = if (acct.role == UserRole.SUPER_ADMIN) "Super Administrator — Debels ICT Solutions" else "Aspiring Technologist at Debels Tech Academy",
+                        bio = if (acct.role == UserRole.SUPER_ADMIN) {
+                            "Super Administrator — Debels ICT Solutions"
+                        } else {
+                            "Aspiring Technologist at Debels Tech Academy"
+                        },
                         role = acct.role.name,
                         accountStatus = "ACTIVE",
                         streakDays = 1L,
                         achievementPoints = 50L,
                         emailNotifications = true
                     )
+                    emailToKey[cleanAcctEmail] = targetId
                 }
             }
 
             val cleanEmail = LocalAuthManager.normalizeEmail(email)
+            val canonicalTargetId = when {
+                localAuth.isSuperAdminEmail(cleanEmail) -> LocalAuthManager.CANONICAL_SUPER_ADMIN_ID
+                cleanEmail.isNotBlank() -> emailToKey[cleanEmail] ?: userId
+                else -> userId
+            }
             val resolvedRole = if (localAuth.isSuperAdminEmail(cleanEmail)) {
                 UserRole.SUPER_ADMIN.name
             } else {
                 UserRole.STUDENT.name
             }
-            val existing = users[userId]
+            val existing = users[canonicalTargetId]
             val notifs = snap.notificationsByUser.toMutableMap()
 
             val finalProfile = if (existing == null) {
                 val created = UserProfile(
-                    id = userId,
-                    userId = userId,
+                    id = canonicalTargetId,
+                    userId = canonicalTargetId,
                     fullName = displayName?.takeIf { it.isNotBlank() }
                         ?: localAuth.getAccount(cleanEmail)?.fullName
                         ?: LocalAuthManager.defaultDisplayName(cleanEmail),
@@ -206,34 +226,110 @@ class LocalLmsStore(context: Context) {
                     achievementPoints = 50L,
                     emailNotifications = true
                 )
-                users[userId] = created
-                val userNotifs = notifs[userId].orEmpty().toMutableList()
+                users[canonicalTargetId] = created
+                val userNotifs = notifs[canonicalTargetId].orEmpty().toMutableList()
                 if (userNotifs.isEmpty()) {
                     userNotifs.add(
                         0,
                         NotificationItem(
                             id = "ntf_${UUID.randomUUID().toString().take(8)}",
-                            userId = userId,
+                            userId = canonicalTargetId,
                             title = "Welcome to Debels Tech Academy",
                             message = "Your LMS portal is ready! Explore Academies A–G, complete practical labs, and take certification exams.",
                             category = "ANNOUNCEMENT",
                             unread = true
                         )
                     )
-                    notifs[userId] = userNotifs
+                    notifs[canonicalTargetId] = userNotifs
                 }
                 created
             } else {
-                val updated = if (existing.role != resolvedRole) {
-                    existing.copy(role = resolvedRole)
-                } else {
-                    existing
-                }
-                users[userId] = updated
+                val updated = existing.copy(
+                    id = canonicalTargetId,
+                    userId = canonicalTargetId,
+                    role = resolvedRole,
+                    fullName = existing.fullName.ifBlank {
+                        displayName?.takeIf { it.isNotBlank() } ?: LocalAuthManager.defaultDisplayName(cleanEmail)
+                    }
+                )
+                users[canonicalTargetId] = updated
                 updated
             }
 
-            snap.copy(users = users, notificationsByUser = notifs) to finalProfile
+            canonicalizeSnapshot(snap.copy(users = users, notificationsByUser = notifs)) to finalProfile
+        }
+    }
+
+    /**
+     * Merges Cloud Firestore user records into local storage non-destructively so
+     * students are never lost across APK updates or reinstalls, while keeping Admin ID immutable.
+     */
+    fun mergeCloudUsers(cloudUsers: List<UserProfile>) {
+        if (cloudUsers.isEmpty()) return
+        val cloudDirectoryEntries = mutableListOf<Triple<String, String, String>>()
+        updateSnapshot { snap ->
+            val users = snap.users.toMutableMap()
+            val emailToKey = mutableMapOf<String, String>()
+            users.forEach { (k, u) ->
+                val clean = LocalAuthManager.normalizeEmail(u.email)
+                if (clean.isNotBlank()) emailToKey[clean] = k
+            }
+            var changed = false
+
+            cloudUsers.forEach { cloud ->
+                val cleanEmail = LocalAuthManager.normalizeEmail(cloud.email)
+                if (cleanEmail.isBlank()) return@forEach
+                val isAdmin = localAuth.isSuperAdminEmail(cleanEmail)
+                val targetId = if (isAdmin) {
+                    LocalAuthManager.CANONICAL_SUPER_ADMIN_ID
+                } else {
+                    emailToKey[cleanEmail] ?: LocalAuthManager.deterministicUid(cleanEmail)
+                }
+                val existing = users[targetId]
+                val effectiveRole = if (isAdmin) UserRole.SUPER_ADMIN.name else UserRole.STUDENT.name
+
+                if (existing == null) {
+                    users[targetId] = cloud.copy(
+                        id = targetId,
+                        userId = targetId,
+                        email = cleanEmail,
+                        role = effectiveRole,
+                        fullName = cloud.fullName.ifBlank { LocalAuthManager.defaultDisplayName(cleanEmail) }
+                    )
+                    emailToKey[cleanEmail] = targetId
+                    changed = true
+                } else {
+                    val merged = existing.copy(
+                        id = targetId,
+                        userId = targetId,
+                        email = cleanEmail,
+                        role = effectiveRole,
+                        fullName = existing.fullName.ifBlank { cloud.fullName },
+                        phone = existing.phone.ifBlank { cloud.phone },
+                        country = existing.country.ifBlank { cloud.country },
+                        photoUrl = existing.photoUrl ?: cloud.photoUrl,
+                        accountStatus = cloud.accountStatus.ifBlank { existing.accountStatus },
+                        streakDays = maxOf(existing.streakDays, cloud.streakDays),
+                        achievementPoints = maxOf(existing.achievementPoints, cloud.achievementPoints)
+                    )
+                    if (merged != existing) {
+                        users[targetId] = merged
+                        changed = true
+                    }
+                }
+                if (!isAdmin) {
+                    cloudDirectoryEntries.add(Triple(cleanEmail, cloud.fullName, cloud.userId))
+                }
+            }
+
+            if (changed) {
+                canonicalizeSnapshot(snap.copy(users = users)) to Unit
+            } else {
+                snap to Unit
+            }
+        }
+        if (cloudDirectoryEntries.isNotEmpty()) {
+            localAuth.upsertDirectoryStudentsFromCloud(cloudDirectoryEntries)
         }
     }
 
@@ -1387,24 +1483,60 @@ class LocalLmsStore(context: Context) {
             }
             root.put("completedUnitActivitiesByUser", compActsObj)
 
-            val sealedPayload = AppSecurityHardening.wrapSealedJson(root.toString())
-            storeFile.writeText(sealedPayload)
-            vaultPrefs.edit().putBoolean("lms_vault_sealed_v1", true).apply()
+            val serializedJson = root.toString()
+            val sealedPayload = AppSecurityHardening.wrapSealedJson(serializedJson)
+            val durablePayload = AppSecurityHardening.wrapDurableJson(serializedJson)
+
+            // Rotate previous clean snapshot to .bak and commit atomically via temp file
+            val tmpMain = File(appContext.filesDir, "${storeFile.name}.tmp")
+            tmpMain.writeText(sealedPayload)
+            if (storeFile.exists() && storeFile.length() > 0L) {
+                runCatching { storeFile.copyTo(backupStoreFile, overwrite = true) }
+            }
+            if (!tmpMain.renameTo(storeFile)) {
+                storeFile.writeText(sealedPayload)
+                tmpMain.delete()
+            }
+
+            val tmpDurable = File(appContext.filesDir, "${durableStoreFile.name}.tmp")
+            tmpDurable.writeText(durablePayload)
+            if (!tmpDurable.renameTo(durableStoreFile)) {
+                durableStoreFile.writeText(durablePayload)
+                tmpDurable.delete()
+            }
+
+            vaultPrefs.edit().putBoolean("lms_vault_sealed_v1", true).commit()
         }
     }
 
     private fun loadFromDisk(): LocalLmsSnapshot {
-        if (!storeFile.exists()) return LocalLmsSnapshot()
-        return runCatching {
-            val rawDisk = storeFile.readText()
-            val allowLegacy = !vaultPrefs.getBoolean("lms_vault_sealed_v1", false)
-            val unwrappedJson = AppSecurityHardening.unwrapSealedJson(rawDisk, allowLegacyPlaintext = allowLegacy)
-                ?: return LocalLmsSnapshot()
-            val root = JSONObject(unwrappedJson)
-            if (allowLegacy && rawDisk.trimStart().startsWith("{")) {
-                storeFile.writeText(AppSecurityHardening.wrapSealedJson(root.toString()))
-                vaultPrefs.edit().putBoolean("lms_vault_sealed_v1", true).apply()
+        val allowLegacy = !vaultPrefs.getBoolean("lms_vault_sealed_v1", false)
+        val candidates = listOf(storeFile, backupStoreFile, durableStoreFile)
+        var recoveredSnapshot: LocalLmsSnapshot? = null
+        var loadedFromBackupOrLegacy = false
+
+        for ((index, candidate) in candidates.withIndex()) {
+            if (!candidate.exists() || candidate.length() == 0L) continue
+            val candidateRaw = runCatching { candidate.readText() }.getOrNull() ?: continue
+            val allowPlain = allowLegacy && index == 0
+            val unwrappedJson = AppSecurityHardening.unwrapSealedJson(candidateRaw, allowLegacyPlaintext = allowPlain)
+                ?: continue
+            val parsed = runCatching { parseSnapshotJson(JSONObject(unwrappedJson)) }.getOrNull()
+            if (parsed != null) {
+                recoveredSnapshot = parsed
+                loadedFromBackupOrLegacy = index > 0 || (allowPlain && candidateRaw.trimStart().startsWith("{"))
+                break
             }
+        }
+
+        val canonical = canonicalizeSnapshot(recoveredSnapshot ?: LocalLmsSnapshot())
+        if (loadedFromBackupOrLegacy || (recoveredSnapshot != null && canonical != recoveredSnapshot)) {
+            saveToDisk(canonical)
+        }
+        return canonical
+    }
+
+    private fun parseSnapshotJson(root: JSONObject): LocalLmsSnapshot {
 
             val users = mutableMapOf<String, UserProfile>()
             root.optJSONObject("users")?.let { obj ->
@@ -1863,7 +1995,7 @@ class LocalLmsStore(context: Context) {
                 }
             }
 
-            LocalLmsSnapshot(
+            return LocalLmsSnapshot(
                 users = users,
                 enrollmentsByUser = enrollmentsByUser,
                 progressByUser = progressByUser,
@@ -1885,6 +2017,117 @@ class LocalLmsStore(context: Context) {
                 plannedUnitActivities = plannedUnitActivities,
                 completedUnitActivitiesByUser = completedUnitActivitiesByUser
             )
-        }.getOrElse { LocalLmsSnapshot() }
+    }
+
+    companion object {
+        /**
+         * Canonicalizes user IDs by normalized email so switching between Email/Password and
+         * Google Sign-In or applying an app update never changes Admin ID or splits/deletes students.
+         */
+        fun canonicalizeSnapshot(snap: LocalLmsSnapshot): LocalLmsSnapshot {
+            val uidRemap = mutableMapOf<String, String>()
+            val mergedUsers = linkedMapOf<String, UserProfile>()
+            val emailToCanonicalId = mutableMapOf<String, String>()
+
+            snap.users.entries.forEach { (key, profile) ->
+                val cleanEmail = LocalAuthManager.normalizeEmail(profile.email)
+                val targetId = if (cleanEmail.isNotBlank()) {
+                    emailToCanonicalId[cleanEmail] ?: LocalAuthManager.deterministicUid(cleanEmail)
+                } else {
+                    profile.userId.ifBlank { key }
+                }
+                if (cleanEmail.isNotBlank()) {
+                    emailToCanonicalId[cleanEmail] = targetId
+                }
+                if (key.isNotBlank()) uidRemap[key] = targetId
+                if (profile.userId.isNotBlank()) uidRemap[profile.userId] = targetId
+
+                val normalizedRole = if (cleanEmail == LocalAuthManager.SUPER_ADMIN_EMAIL) {
+                    UserRole.SUPER_ADMIN.name
+                } else {
+                    UserRole.STUDENT.name
+                }
+                val existing = mergedUsers[targetId]
+                mergedUsers[targetId] = if (existing == null) {
+                    profile.copy(
+                        id = targetId,
+                        userId = targetId,
+                        email = cleanEmail.ifBlank { profile.email },
+                        role = normalizedRole
+                    )
+                } else {
+                    existing.copy(
+                        id = targetId,
+                        userId = targetId,
+                        email = cleanEmail.ifBlank { existing.email },
+                        role = normalizedRole,
+                        fullName = existing.fullName.ifBlank { profile.fullName },
+                        phone = existing.phone.ifBlank { profile.phone },
+                        country = existing.country.ifBlank { profile.country },
+                        photoUrl = existing.photoUrl ?: profile.photoUrl,
+                        bio = existing.bio ?: profile.bio,
+                        streakDays = maxOf(existing.streakDays, profile.streakDays),
+                        achievementPoints = maxOf(existing.achievementPoints, profile.achievementPoints)
+                    )
+                }
+            }
+
+            fun resolveUid(rawUid: String): String = uidRemap[rawUid] ?: rawUid
+
+            val mergedEnrollments = mutableMapOf<String, MutableList<Enrollment>>()
+            snap.enrollmentsByUser.forEach { (uid, list) ->
+                val target = resolveUid(uid)
+                val dest = mergedEnrollments.getOrPut(target) { mutableListOf() }
+                list.forEach { enr ->
+                    val normalizedEnr = enr.copy(userId = target)
+                    val idx = dest.indexOfFirst { it.courseId == normalizedEnr.courseId }
+                    if (idx < 0) dest.add(normalizedEnr)
+                    else if (normalizedEnr.progressPercent >= dest[idx].progressPercent) dest[idx] = normalizedEnr
+                }
+            }
+
+            val mergedProgress = mutableMapOf<String, MutableList<LessonProgress>>()
+            snap.progressByUser.forEach { (uid, list) ->
+                val target = resolveUid(uid)
+                val dest = mergedProgress.getOrPut(target) { mutableListOf() }
+                list.forEach { prog ->
+                    val norm = prog.copy(userId = target)
+                    val idx = dest.indexOfFirst { it.courseId == norm.courseId && it.lessonId == norm.lessonId }
+                    if (idx < 0) dest.add(norm)
+                    else if (norm.completed && !dest[idx].completed) dest[idx] = norm
+                }
+            }
+
+            val mergedNotifs = mutableMapOf<String, MutableList<NotificationItem>>()
+            snap.notificationsByUser.forEach { (uid, list) ->
+                val target = resolveUid(uid)
+                val dest = mergedNotifs.getOrPut(target) { mutableListOf() }
+                list.forEach { item ->
+                    val norm = item.copy(userId = target)
+                    if (dest.none { it.id == norm.id && it.title == norm.title }) {
+                        dest.add(norm)
+                    }
+                }
+            }
+
+            val mergedCompletedUnits = mutableMapOf<String, MutableMap<String, String>>()
+            snap.completedUnitActivitiesByUser.forEach { (uid, map) ->
+                val target = resolveUid(uid)
+                val dest = mergedCompletedUnits.getOrPut(target) { mutableMapOf() }
+                dest.putAll(map)
+            }
+
+            return snap.copy(
+                users = mergedUsers,
+                enrollmentsByUser = mergedEnrollments,
+                progressByUser = mergedProgress,
+                notificationsByUser = mergedNotifs,
+                labSubmissions = snap.labSubmissions.map { it.copy(userId = resolveUid(it.userId)) },
+                examAttempts = snap.examAttempts.map { it.copy(userId = resolveUid(it.userId)) },
+                payments = snap.payments.map { it.copy(userId = resolveUid(it.userId)) },
+                certificates = snap.certificates.map { it.copy(userId = resolveUid(it.userId)) },
+                completedUnitActivitiesByUser = mergedCompletedUnits
+            )
+        }
     }
 }

@@ -38,6 +38,7 @@ object AppSecurityHardening {
     private const val ANDROID_KEYSTORE = "AndroidKeyStore"
     private const val VAULT_KEY_ALIAS = "debels_academy_vault_aes256_v1"
     private const val PREFIX_AES_GCM = "ENC_GCM_V1:"
+    private const val PREFIX_DURABLE_GCM_V2 = "ENC_DURABLE_V2:"
     private const val PREFIX_HMAC_FALLBACK = "HMAC_V1:"
     private const val GCM_TAG_BITS = 128
 
@@ -53,6 +54,11 @@ object AppSecurityHardening {
     private val FALLBACK_HMAC_MATERIAL: ByteArray by lazy {
         MessageDigest.getInstance("SHA-256")
             .digest("debels-academy::vault-integrity::${BuildConfig.APPLICATION_ID}::kvrtxm".toByteArray(Charsets.UTF_8))
+    }
+
+    private val DURABLE_AES_MATERIAL: ByteArray by lazy {
+        MessageDigest.getInstance("SHA-256")
+            .digest("debels-academy::durable-aes256::${BuildConfig.APPLICATION_ID}::vault-v2".toByteArray(Charsets.UTF_8))
     }
 
     /**
@@ -80,7 +86,31 @@ object AppSecurityHardening {
     }
 
     /**
-     * Unwraps a sealed payload created by [wrapSealedJson].
+     * Encrypts state JSON using app-bound AES-256-GCM independent of volatile Keystore state
+     * so secondary vault backups survive APK updates, OS patches, and Keystore rotations
+     * without ever wiping registered students or admin records.
+     */
+    fun wrapDurableJson(plainText: String): String {
+        val durableResult = runCatching {
+            val key = SecretKeySpec(DURABLE_AES_MATERIAL, "AES")
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, key)
+            val iv = cipher.iv
+            val cipherBytes = cipher.doFinal(plainText.toByteArray(Charsets.UTF_8))
+            val ivB64 = encodeBase64(iv)
+            val ctB64 = encodeBase64(cipherBytes)
+            "$PREFIX_DURABLE_GCM_V2$ivB64:$ctB64"
+        }.getOrNull()
+
+        if (!durableResult.isNullOrBlank()) return durableResult
+
+        val payloadB64 = encodeBase64(plainText.toByteArray(Charsets.UTF_8))
+        val macB64 = computeHmacBase64(payloadB64.toByteArray(Charsets.UTF_8))
+        return "$PREFIX_HMAC_FALLBACK$macB64:$payloadB64"
+    }
+
+    /**
+     * Unwraps a sealed payload created by [wrapSealedJson] or [wrapDurableJson].
      * When [allowLegacyPlaintext] is true (during first-run migration from an unsealed store),
      * raw JSON starting with `{` is accepted once so callers can re-save it sealed.
      */
@@ -91,9 +121,21 @@ object AppSecurityHardening {
                 val body = raw.removePrefix(PREFIX_AES_GCM)
                 val parts = body.split(":", limit = 2)
                 if (parts.size != 2) return null
-                val iv = Base64.decode(parts[0], Base64.DEFAULT)
-                val cipherBytes = Base64.decode(parts[1], Base64.DEFAULT)
+                val iv = decodeBase64(parts[0])
+                val cipherBytes = decodeBase64(parts[1])
                 val key = getOrCreateAesKey() ?: return null
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
+                String(cipher.doFinal(cipherBytes), Charsets.UTF_8)
+            }.getOrNull()
+
+            raw.startsWith(PREFIX_DURABLE_GCM_V2) -> runCatching {
+                val body = raw.removePrefix(PREFIX_DURABLE_GCM_V2)
+                val parts = body.split(":", limit = 2)
+                if (parts.size != 2) return null
+                val iv = decodeBase64(parts[0])
+                val cipherBytes = decodeBase64(parts[1])
+                val key = SecretKeySpec(DURABLE_AES_MATERIAL, "AES")
                 val cipher = Cipher.getInstance("AES/GCM/NoPadding")
                 cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
                 String(cipher.doFinal(cipherBytes), Charsets.UTF_8)

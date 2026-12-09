@@ -12,6 +12,7 @@ import com.example.BuildConfig
 import com.example.security.AppSecurityHardening
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -30,6 +31,24 @@ data class ReleaseInfo(
     val isDirectApk: Boolean
 )
 
+data class ReleaseIssueEntry(
+    val versionName: String,
+    val tagName: String,
+    val title: String,
+    val summaryNotes: String,
+    val publishedAt: String,
+    val isNewerThanInstalled: Boolean,
+    val isCurrentVersion: Boolean,
+    val releaseInfo: ReleaseInfo
+)
+
+data class ReleaseIssuesCatalog(
+    val entries: List<ReleaseIssueEntry>,
+    val latestUpdate: ReleaseInfo?,
+    val isOfflineFallback: Boolean,
+    val statusDetail: String
+)
+
 sealed interface ApkDownloadResult {
     data class Ready(val apkFile: File) : ApkDownloadResult
     data class InvalidApk(val reason: String) : ApkDownloadResult
@@ -44,6 +63,7 @@ sealed interface ApkInstallDispatchResult {
 
 object AppUpdateChecker {
     private const val GITHUB_RELEASES_API = "https://api.github.com/repos/destinyabels/debels-tech-academy/releases/latest"
+    private const val GITHUB_RELEASES_LIST_API = "https://api.github.com/repos/destinyabels/debels-tech-academy/releases?per_page=8"
     private const val GITHUB_RELEASES_PAGE = "https://github.com/destinyabels/debels-tech-academy/releases"
     private const val UPDATE_PREFS = "debels_app_updater_prefs"
     private const val KEY_LAST_CHECK_MS = "last_auto_check_ms"
@@ -78,6 +98,181 @@ object AppUpdateChecker {
             .apply()
     }
 
+    fun clearSkippedVersion(context: Context) {
+        context.applicationContext.getSharedPreferences(UPDATE_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_SKIPPED_VERSION)
+            .apply()
+    }
+
+    fun parseSingleReleaseJson(json: JSONObject): ReleaseInfo? {
+        if (json.optBoolean("draft", false) || json.optBoolean("prerelease", false)) {
+            return null
+        }
+        val tagName = json.optString("tag_name").trim()
+        if (tagName.isBlank()) return null
+
+        val releaseNotes = json.optString("body")
+            .ifBlank { "New features, certificate improvements, and security updates available." }
+            .trim()
+
+        val rawPageUrl = json.optString("html_url").ifBlank { GITHUB_RELEASES_PAGE }
+        val safePageUrl = if (AppSecurityHardening.verifyTrustedGitHubUrl(rawPageUrl)) rawPageUrl else GITHUB_RELEASES_PAGE
+
+        var bestApkUrl: String? = null
+        var bestApkName = ""
+        var bestApkSize = 0L
+
+        val assets = json.optJSONArray("assets")
+        if (assets != null) {
+            for (i in 0 until assets.length()) {
+                val asset = assets.optJSONObject(i) ?: continue
+                val name = asset.optString("name").trim()
+                val download = asset.optString("browser_download_url").trim()
+                val size = asset.optLong("size", 0L)
+                if (name.endsWith(".apk", ignoreCase = true) && AppSecurityHardening.verifyTrustedGitHubUrl(download)) {
+                    bestApkUrl = download
+                    bestApkName = name
+                    bestApkSize = size
+                    if (name.contains("release", ignoreCase = true)) {
+                        break
+                    }
+                }
+            }
+        }
+
+        val remoteVersion = tagName.removePrefix("v").trim()
+        return ReleaseInfo(
+            versionName = remoteVersion,
+            tagName = tagName,
+            releaseNotes = releaseNotes,
+            downloadUrl = bestApkUrl ?: safePageUrl,
+            htmlPageUrl = safePageUrl,
+            assetName = bestApkName,
+            assetSizeBytes = bestApkSize,
+            isDirectApk = bestApkUrl != null
+        )
+    }
+
+    fun parseReleaseIssuesJson(rawArrayJson: String, currentVersion: String = BuildConfig.VERSION_NAME): List<ReleaseIssueEntry> {
+        val currentClean = currentVersion.removePrefix("v").trim()
+        val arr = runCatching { JSONArray(rawArrayJson) }.getOrNull() ?: return emptyList()
+        val list = mutableListOf<ReleaseIssueEntry>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val info = parseSingleReleaseJson(obj) ?: continue
+            val title = obj.optString("name").ifBlank { "Debels Tech Academy ${info.tagName}" }.trim()
+            val publishedRaw = obj.optString("published_at").ifBlank { obj.optString("created_at") }.take(10)
+            val isNewer = isVersionGreater(info.versionName, currentClean)
+            val isCurrent = info.versionName.equals(currentClean, ignoreCase = true)
+            list.add(
+                ReleaseIssueEntry(
+                    versionName = info.versionName,
+                    tagName = info.tagName,
+                    title = title,
+                    summaryNotes = info.releaseNotes,
+                    publishedAt = publishedRaw.ifBlank { "Recent" },
+                    isNewerThanInstalled = isNewer,
+                    isCurrentVersion = isCurrent,
+                    releaseInfo = info
+                )
+            )
+        }
+        return list
+    }
+
+    fun bundledFallbackCatalog(currentVersion: String = BuildConfig.VERSION_NAME): ReleaseIssuesCatalog {
+        val verClean = currentVersion.removePrefix("v").trim()
+        val fallbackEntry = ReleaseIssueEntry(
+            versionName = verClean,
+            tagName = "v$verClean",
+            title = "Debels Tech Academy v$verClean",
+            summaryNotes = """
+                • Locked Super Admin account ID across Email/Password and Google Sign-In
+                • Preserved all registered students, payments & certificates across updates
+                • Startup auto-update verification & Student Update Issues loader
+                • Official certificate verification via debelsictsolutions.com.ng
+            """.trimIndent(),
+            publishedAt = "Installed",
+            isNewerThanInstalled = false,
+            isCurrentVersion = true,
+            releaseInfo = ReleaseInfo(
+                versionName = verClean,
+                tagName = "v$verClean",
+                releaseNotes = "Installed build v$verClean.",
+                downloadUrl = GITHUB_RELEASES_PAGE,
+                htmlPageUrl = GITHUB_RELEASES_PAGE,
+                assetName = "",
+                assetSizeBytes = 0L,
+                isDirectApk = false
+            )
+        )
+        return ReleaseIssuesCatalog(
+            entries = listOf(fallbackEntry),
+            latestUpdate = null,
+            isOfflineFallback = true,
+            statusDetail = "Tap 'Load Update Issues' with internet connected to fetch live release fixes."
+        )
+    }
+
+    suspend fun fetchReleaseIssuesAndUpdates(
+        currentVersion: String = BuildConfig.VERSION_NAME
+    ): ReleaseIssuesCatalog = withContext(Dispatchers.IO) {
+        if (!AppSecurityHardening.verifyTrustedGitHubUrl(GITHUB_RELEASES_LIST_API)) {
+            return@withContext bundledFallbackCatalog(currentVersion)
+        }
+        var connection: HttpsURLConnection? = null
+        try {
+            val url = URL(GITHUB_RELEASES_LIST_API)
+            connection = (url.openConnection() as HttpsURLConnection).apply {
+                requestMethod = "GET"
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("User-Agent", "DebelsTechAcademy-Android/${BuildConfig.VERSION_NAME}")
+                connectTimeout = 7000
+                readTimeout = 7000
+            }
+            if (connection.responseCode == 200) {
+                val responseJson = connection.inputStream.bufferedReader().use { it.readText() }
+                val entries = parseReleaseIssuesJson(responseJson, currentVersion)
+                val latestUpdate = entries.firstOrNull { it.isNewerThanInstalled }?.releaseInfo
+                    ?: checkForUpdate(currentVersion)
+                if (entries.isEmpty()) {
+                    bundledFallbackCatalog(currentVersion).copy(
+                        latestUpdate = latestUpdate,
+                        isOfflineFallback = false,
+                        statusDetail = if (latestUpdate != null) {
+                            "Update v${latestUpdate.versionName} is ready to install on startup."
+                        } else {
+                            "You are running the latest version (v$currentVersion)."
+                        }
+                    )
+                } else {
+                    ReleaseIssuesCatalog(
+                        entries = entries,
+                        latestUpdate = latestUpdate,
+                        isOfflineFallback = false,
+                        statusDetail = if (latestUpdate != null) {
+                            "New update v${latestUpdate.versionName} detected (${entries.size} releases loaded)."
+                        } else {
+                            "Loaded ${entries.size} release issue changelogs. App v$currentVersion is up to date."
+                        }
+                    )
+                }
+            } else {
+                bundledFallbackCatalog(currentVersion).copy(
+                    statusDetail = "Could not load remote release issues (HTTP ${connection.responseCode})."
+                )
+            }
+        } catch (e: Exception) {
+            Log.w("AppUpdateChecker", "Failed to load release issues: ${e.message}")
+            bundledFallbackCatalog(currentVersion).copy(
+                statusDetail = "Offline or GitHub unreachable (${e.localizedMessage ?: "network error"})."
+            )
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
     suspend fun checkForUpdate(currentVersion: String = BuildConfig.VERSION_NAME): ReleaseInfo? = withContext(Dispatchers.IO) {
         if (!AppSecurityHardening.verifyTrustedGitHubUrl(GITHUB_RELEASES_API)) return@withContext null
         var connection: HttpsURLConnection? = null
@@ -94,60 +289,9 @@ object AppUpdateChecker {
             if (connection.responseCode == 200) {
                 val responseJson = connection.inputStream.bufferedReader().use { it.readText() }
                 val json = JSONObject(responseJson)
-
-                if (json.optBoolean("draft", false) || json.optBoolean("prerelease", false)) {
-                    return@withContext null
-                }
-
-                val tagName = json.optString("tag_name").trim()
-                if (tagName.isBlank()) return@withContext null
-
-                val releaseNotes = json.optString("body")
-                    .ifBlank { "New features, certificate improvements, and security updates available." }
-                    .trim()
-
-                val rawPageUrl = json.optString("html_url").ifBlank { GITHUB_RELEASES_PAGE }
-                val safePageUrl = if (AppSecurityHardening.verifyTrustedGitHubUrl(rawPageUrl)) rawPageUrl else GITHUB_RELEASES_PAGE
-
-                var bestApkUrl: String? = null
-                var bestApkName = ""
-                var bestApkSize = 0L
-
-                val assets = json.optJSONArray("assets")
-                if (assets != null) {
-                    for (i in 0 until assets.length()) {
-                        val asset = assets.optJSONObject(i) ?: continue
-                        val name = asset.optString("name").trim()
-                        val download = asset.optString("browser_download_url").trim()
-                        val size = asset.optLong("size", 0L)
-                        if (name.endsWith(".apk", ignoreCase = true) && AppSecurityHardening.verifyTrustedGitHubUrl(download)) {
-                            bestApkUrl = download
-                            bestApkName = name
-                            bestApkSize = size
-                            if (name.contains("release", ignoreCase = true)) {
-                                break
-                            }
-                        }
-                    }
-                }
-
-                val remoteVersion = tagName.removePrefix("v").trim()
+                val parsed = parseSingleReleaseJson(json) ?: return@withContext null
                 val currentClean = currentVersion.removePrefix("v").trim()
-
-                if (isVersionGreater(remoteVersion, currentClean)) {
-                    ReleaseInfo(
-                        versionName = remoteVersion,
-                        tagName = tagName,
-                        releaseNotes = releaseNotes,
-                        downloadUrl = bestApkUrl ?: safePageUrl,
-                        htmlPageUrl = safePageUrl,
-                        assetName = bestApkName,
-                        assetSizeBytes = bestApkSize,
-                        isDirectApk = bestApkUrl != null
-                    )
-                } else {
-                    null
-                }
+                if (isVersionGreater(parsed.versionName, currentClean)) parsed else null
             } else {
                 null
             }
