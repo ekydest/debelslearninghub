@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.2 — Installable Package Reliability Fix & Clickable Official Website Link Above Footer
+
+### What's New
+- **Installable APK Packaging & Multi-Scheme Signature Fix:** Updated release packaging (`versionCode 8`, `versionName 1.1.2`), preserved unshrunk APK resource tables alongside R8 code hardening, and enforced 16KB page-aligned `zipalign` plus APK Signature Scheme **v1 + v2 + v3** signing verification in GitHub Releases to eliminate `"package is invalid"` errors across Android devices.
+- **Clickable Website Statement Above Footer:** Added **"Visit our Website Here • debelsictsolutions.com.ng"** directly above the footer across Auth, Public Explore, and the main bottom bar/navigation shell, opening `https://debelsictsolutions.com.ng` safely in the browser.
+
 ## v1.1.1 — Transparent Brand Logo Overhaul, Single-Admin Lock, Auto-Updater, University Diploma & Security Hardening
 
 ### What's New

@@ -111,6 +111,7 @@ import com.example.data.remote.AdminRepository
 import com.example.data.seed.DefaultCatalog
 import com.example.ui.components.BankTransferCheckoutDialog
 import com.example.ui.components.DebelsLogoBadge
+import com.example.ui.components.VisitWebsiteFooterBanner
 import com.example.ui.screens.InstructorPortalScreen
 import com.example.ui.screens.LearningWorkspaceScreen
 import com.example.ui.screens.PublicPortalScreen
@@ -846,19 +847,31 @@ private fun AuthenticatedAcademyShell(
                 },
                 bottomBar = {
                     if (!useRail) {
-                        NavigationBar {
-                            availableDestinations.forEach { dest ->
-                                NavigationBarItem(
-                                    selected = activeDestination == dest,
-                                    onClick = {
-                                        userNavigatedManually = true
-                                        activeDestination = dest
-                                    },
-                                    icon = { Icon(dest.icon, contentDescription = dest.label) },
-                                    label = { Text(dest.label) },
-                                    modifier = Modifier.testTag("nav_${dest.name.lowercase()}")
-                                )
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            VisitWebsiteFooterBanner(compact = true)
+                            NavigationBar {
+                                availableDestinations.forEach { dest ->
+                                    NavigationBarItem(
+                                        selected = activeDestination == dest,
+                                        onClick = {
+                                            userNavigatedManually = true
+                                            activeDestination = dest
+                                        },
+                                        icon = { Icon(dest.icon, contentDescription = dest.label) },
+                                        label = { Text(dest.label) },
+                                        modifier = Modifier.testTag("nav_${dest.name.lowercase()}")
+                                    )
+                                }
                             }
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .padding(horizontal = 16.dp, vertical = 4.dp)
+                        ) {
+                            VisitWebsiteFooterBanner(compact = true)
                         }
                     }
                 }

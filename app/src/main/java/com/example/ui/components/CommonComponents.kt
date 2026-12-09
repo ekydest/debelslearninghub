@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,6 +35,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Cloud
@@ -42,6 +46,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.School
@@ -87,16 +92,23 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.CertificateTier
 import com.example.data.model.Course
 import com.example.data.remote.BankPaymentConfig
+import com.example.security.AppSecurityHardening
 import com.example.ui.theme.AcademicGold
 import com.example.ui.theme.CrimsonAlert
 import com.example.ui.theme.DeepNavy
@@ -1092,5 +1104,102 @@ fun UpdateAvailableDialog(
         }
     )
 }
+
+@Composable
+fun VisitWebsiteFooterBanner(
+    compact: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val label = stringResource(id = R.string.visit_website_here_label)
+    val hostLink = stringResource(id = R.string.official_website_host)
+    val targetUrl = QrAndPdfGenerator.OFFICIAL_WEBSITE_URL
+    val shape = if (compact) RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp) else RoundedCornerShape(14.dp)
+
+    val statementAnnotated = remember(label, hostLink) {
+        buildAnnotatedString {
+            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
+                append(label)
+            }
+            append("  •  ")
+            withStyle(
+                SpanStyle(
+                    color = ElectricBlue,
+                    fontWeight = FontWeight.Bold,
+                    textDecoration = TextDecoration.Underline
+                )
+            ) {
+                append(hostLink)
+            }
+        }
+    }
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f),
+        shape = shape,
+        tonalElevation = 2.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(shape)
+            .border(
+                width = 1.dp,
+                color = ElectricBlue.copy(alpha = 0.30f),
+                shape = shape
+            )
+            .clickable(role = Role.Button) {
+                val safeUrl = if (AppSecurityHardening.verifyOfficialWebsiteUrl(targetUrl)) {
+                    targetUrl
+                } else {
+                    "https://debelsictsolutions.com.ng"
+                }
+                runCatching {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(intent)
+                }.onFailure {
+                    Toast.makeText(context, "Unable to open browser for $hostLink", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .testTag("visit_website_link")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    horizontal = if (compact) 14.dp else 16.dp,
+                    vertical = if (compact) 10.dp else 12.dp
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.Public,
+                contentDescription = "Visit official Debels ICT Solutions website",
+                tint = ElectricBlue,
+                modifier = Modifier.size(if (compact) 18.dp else 20.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = statementAnnotated,
+                style = if (compact) MaterialTheme.typography.labelLarge else MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                contentDescription = "Open external website",
+                tint = ElectricBlue,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+}
+
 
 

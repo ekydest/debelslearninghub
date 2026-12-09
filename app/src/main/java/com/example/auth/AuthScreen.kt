@@ -72,6 +72,7 @@ import com.example.R
 import com.example.data.remote.BankPaymentConfig
 import com.example.data.seed.DefaultCatalog
 import com.example.ui.components.TechStudentsGalleryCarousel
+import com.example.ui.components.VisitWebsiteFooterBanner
 import com.example.ui.components.academyIconFor
 import com.example.ui.components.courseImageFor
 import com.example.ui.theme.AcademicGold
@@ -145,6 +146,7 @@ fun AuthScreen(
                         onExploreAsGuest = onExploreAsGuest
                     )
                     AuthPricingPreview(stackVertically = false)
+                    VisitWebsiteFooterBanner(compact = false)
                     AuthFooterNote()
                 }
             }
@@ -178,6 +180,8 @@ fun AuthScreen(
                 )
 
                 AuthPricingPreview(stackVertically = isCompactPhone)
+
+                VisitWebsiteFooterBanner(compact = false)
 
                 AuthFooterNote()
             }

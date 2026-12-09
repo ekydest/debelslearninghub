@@ -333,7 +333,10 @@ object AppUpdateChecker {
             context.startActivity(intent)
             ApkInstallDispatchResult.LaunchedInstaller
         }.getOrElse { err ->
-            ApkInstallDispatchResult.Failed(err.message ?: "Unable to launch package installer.")
+            ApkInstallDispatchResult.Failed(
+                (err.message ?: "Unable to launch package installer.") +
+                    " If an earlier test build conflicts, uninstall the older app first."
+            )
         }
     }
 

@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">Debels Academy</string>
+    <string name="visit_website_here_label">Visit our Website Here</string>
+    <string name="official_website_host">debelsictsolutions.com.ng</string>
 </resources>

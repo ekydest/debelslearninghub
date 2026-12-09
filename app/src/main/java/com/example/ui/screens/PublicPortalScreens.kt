@@ -76,6 +76,7 @@ import com.example.ui.components.MoniepointBankDetailsCard
 import com.example.ui.components.QrCodePreview
 import com.example.ui.components.StatusBadge
 import com.example.ui.components.TechStudentsGalleryCarousel
+import com.example.ui.components.VisitWebsiteFooterBanner
 import com.example.ui.components.academyIconFor
 import com.example.ui.components.courseImageFor
 import com.example.ui.theme.AcademicGold
@@ -582,6 +583,10 @@ private fun PublicHomeContent(
                         }
                     }
                 }
+            }
+
+            item {
+                VisitWebsiteFooterBanner(compact = false)
             }
 
             // Branded Footer using background-removed transparent Debels ICT Solutions Logo

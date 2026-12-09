@@ -15,9 +15,12 @@
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
 
-# Keep @Keep annotated symbols
+# Keep @Keep annotated symbols and entry metadata
+-keepattributes RuntimeVisibleAnnotations,AnnotationDefault
 -keep class androidx.annotation.Keep
 -keep @androidx.annotation.Keep class * { *; }
+-keep class com.example.BuildConfig { *; }
+-keep class com.example.MainActivity { *; }
 
 # Keep domain & Firestore serialized data models cleanly
 -keep class com.example.data.model.** { *; }
