@@ -984,8 +984,8 @@ object DefaultCatalog {
         CmsContent(
             id = "cms_contact", contentType = "CONTACT", slug = "contact-info",
             title = "Debels ICT Solutions Headquarters",
-            subtitle = "Lagos & Abuja Training Hubs • support@debelsacademy.com",
-            body = "Address: 24 Innovation Way, Ikeja, Lagos, Nigeria\nPhone: +234 800 332 3577\nEmail: support@debelsacademy.com\nHours: Mon - Sat, 8:00 AM - 6:00 PM WAT",
+            subtitle = "Official Website: https://debelsictsolutions.com.ng",
+            body = "Address: 24 Innovation Way, Ikeja, Lagos, Nigeria\nWebsite: https://debelsictsolutions.com.ng\nPhone: +234 800 332 3577\nEmail: debelstutorials@gmail.com\nHours: Mon - Sat, 8:00 AM - 6:00 PM WAT",
             authorName = "Debels ICT Solutions", published = true, sortOrder = 9L
         ),
         CmsContent(
@@ -1005,8 +1005,8 @@ object DefaultCatalog {
         CmsContent(
             id = "cms_footer", contentType = "FOOTER", slug = "footer-info",
             title = "DEBELS TECH ACADEMY",
-            subtitle = "Powered by DEBELS ICT SOLUTIONS • Learn Technology. Build Skills. Earn Recognition.",
-            body = "© 2026 DEBELS ICT SOLUTIONS. All rights reserved. Primary Currency: NGN (₦).",
+            subtitle = "Powered by DEBELS ICT SOLUTIONS • debelsictsolutions.com.ng",
+            body = "© 2026 DEBELS ICT SOLUTIONS (debelsictsolutions.com.ng). All rights reserved. Primary Currency: NGN (₦).",
             authorName = "Debels ICT Solutions", published = true, sortOrder = 12L
         )
     )

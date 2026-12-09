@@ -469,6 +469,7 @@ fun QrCodePreview(
     verificationCode: String,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val url = remember(verificationCode) { QrAndPdfGenerator.verificationUrlFor(verificationCode) }
     val bitmap = remember(url) { QrAndPdfGenerator.generateQrBitmap(url, 320) }
     Column(
@@ -481,6 +482,7 @@ fun QrCodePreview(
                 .clip(RoundedCornerShape(12.dp))
                 .background(Color.White)
                 .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
+                .clickable { QrAndPdfGenerator.openWebsiteVerification(context, verificationCode) }
                 .padding(8.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -491,11 +493,17 @@ fun QrCodePreview(
             )
         }
         Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = url,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        TextButton(
+            onClick = { QrAndPdfGenerator.openWebsiteVerification(context, verificationCode) },
+            modifier = Modifier.testTag("open_qr_verify_url_button")
+        ) {
+            Text(
+                text = url,
+                style = MaterialTheme.typography.labelSmall,
+                color = ElectricBlue,
+                textAlign = TextAlign.Center
+            )
+        }
     }
 }
 

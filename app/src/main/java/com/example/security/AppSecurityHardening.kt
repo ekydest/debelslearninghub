@@ -149,6 +149,17 @@ object AppSecurityHardening {
         } || host.endsWith(".githubusercontent.com")
     }
 
+    fun verifyOfficialWebsiteUrl(rawUrl: String): Boolean {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isBlank()) return false
+        val uri = runCatching { URI(trimmed) }.getOrNull() ?: return false
+        if (!uri.scheme.equals("https", ignoreCase = true)) return false
+        if (!uri.userInfo.isNullOrBlank()) return false
+        val host = uri.host?.lowercase()?.trimEnd('.') ?: return false
+        if (host.isBlank() || host == "localhost" || isIpLiteral(host)) return false
+        return host == "debelsictsolutions.com.ng" || host == "www.debelsictsolutions.com.ng"
+    }
+
     private fun isIpLiteral(host: String): Boolean {
         val ipv4Regex = Regex("""^\d{1,3}(\.\d{1,3}){3}$""")
         if (ipv4Regex.matches(host)) return true

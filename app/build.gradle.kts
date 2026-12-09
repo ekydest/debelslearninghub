@@ -16,7 +16,7 @@ android {
     applicationId = "com.aistudio.debelsacademy.kvrtxm"
     minSdk = 24
     targetSdk = 36
-    versionCode = 6
+    versionCode = 7
     versionName = "1.1.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

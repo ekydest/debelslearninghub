@@ -14,19 +14,38 @@ import android.graphics.pdf.PdfDocument
 import androidx.core.content.FileProvider
 import com.example.R
 import com.example.data.model.CertificateRecord
+import com.example.security.AppSecurityHardening
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import java.io.File
 import java.io.FileOutputStream
+import java.net.URLEncoder
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
 object QrAndPdfGenerator {
 
-    fun verificationUrlFor(verificationCode: String): String =
-        "https://debelsacademy.com/verify/$verificationCode"
+    const val OFFICIAL_WEBSITE_URL = "https://debelsictsolutions.com.ng"
+
+    fun verificationUrlFor(verificationCode: String): String {
+        val clean = verificationCode.trim()
+        if (clean.isBlank()) return OFFICIAL_WEBSITE_URL
+        val encoded = URLEncoder.encode(clean, "UTF-8").replace("+", "%20")
+        return "$OFFICIAL_WEBSITE_URL/?verify=$encoded"
+    }
+
+    fun openWebsiteVerification(context: Context, codeOrQuery: String = "") {
+        val targetUrl = verificationUrlFor(codeOrQuery)
+        if (!AppSecurityHardening.verifyOfficialWebsiteUrl(targetUrl)) return
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(targetUrl)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }
+    }
 
     fun generateQrBitmap(content: String, sizePx: Int = 360): Bitmap {
         val hints = mapOf(EncodeHintType.MARGIN to 1)

@@ -656,6 +656,7 @@ private fun GuestCatalogShell(
         }
     }
 
+    val guestContext = LocalContext.current
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
@@ -716,7 +717,9 @@ private fun GuestCatalogShell(
                 verifySearched = false,
                 onOpenCourse = { promptAuth("open course lessons, labs & exams") },
                 onEnrollCourse = { promptAuth("enroll in courses") },
-                onVerifyCertificate = { promptAuth("verify certificates online") },
+                onVerifyCertificate = { query ->
+                    com.example.util.QrAndPdfGenerator.openWebsiteVerification(guestContext, query)
+                },
                 onSubmitContact = { _, _ -> promptAuth("send an inquiry") }
             )
         }

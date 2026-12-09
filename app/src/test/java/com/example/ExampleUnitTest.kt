@@ -127,4 +127,17 @@ class ExampleUnitTest {
         assertFalse(com.example.util.AppUpdateChecker.isVersionGreater("1.1.1", "1.1.1"))
         assertFalse(com.example.util.AppUpdateChecker.isVersionGreater("1.0.2", "1.1.1"))
     }
+
+    @Test
+    fun certificate_verification_connects_to_official_debelsictsolutions_website() {
+        assertEquals("https://debelsictsolutions.com.ng", com.example.util.QrAndPdfGenerator.verificationUrlFor(""))
+        assertEquals(
+            "https://debelsictsolutions.com.ng/?verify=DTA-2026-001",
+            com.example.util.QrAndPdfGenerator.verificationUrlFor("DTA-2026-001")
+        )
+        assertTrue(com.example.security.AppSecurityHardening.verifyOfficialWebsiteUrl("https://debelsictsolutions.com.ng/?verify=DTA-1"))
+        assertTrue(com.example.security.AppSecurityHardening.verifyOfficialWebsiteUrl("https://www.debelsictsolutions.com.ng"))
+        assertFalse(com.example.security.AppSecurityHardening.verifyOfficialWebsiteUrl("http://debelsictsolutions.com.ng"))
+        assertFalse(com.example.security.AppSecurityHardening.verifyOfficialWebsiteUrl("https://evil.com/?next=debelsictsolutions.com.ng"))
+    }
 }

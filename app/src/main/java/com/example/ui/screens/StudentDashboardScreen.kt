@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Payment
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.School
@@ -621,6 +622,7 @@ private fun CertificatesTabList(
 
                         QrCodePreview(verificationCode = cert.verificationCode)
 
+                        val certContext = LocalContext.current
                         FlowRow(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -646,6 +648,14 @@ private fun CertificatesTabList(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Download PDF")
                             }
+                        }
+                        TextButton(
+                            onClick = { QrAndPdfGenerator.openWebsiteVerification(certContext, cert.verificationCode) },
+                            modifier = Modifier.fillMaxWidth().testTag("verify_online_${cert.certificateNumber}")
+                        ) {
+                            Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Verify at debelsictsolutions.com.ng")
                         }
                     }
                 }
@@ -927,9 +937,11 @@ private fun UniversityDegreeCertificateDialog(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                Row(
+                val dialogContext = LocalContext.current
+                FlowRow(
                     modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedButton(
                         onClick = onDismiss,
@@ -937,13 +949,21 @@ private fun UniversityDegreeCertificateDialog(
                     ) {
                         Text("Close", color = Color.White)
                     }
+                    OutlinedButton(
+                        onClick = { QrAndPdfGenerator.openWebsiteVerification(dialogContext, cert.verificationCode) },
+                        modifier = Modifier.weight(1f).testTag("verify_diploma_website_button")
+                    ) {
+                        Icon(Icons.Default.Public, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Verify Online", color = Color.White)
+                    }
                     Button(
                         onClick = onDownloadPdf,
                         modifier = Modifier.weight(1f).testTag("share_diploma_pdf_button")
                     ) {
                         Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Save / Share Official PDF")
+                        Text("Save PDF")
                     }
                 }
             }
