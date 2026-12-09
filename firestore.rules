@@ -30,8 +30,7 @@ service cloud.firestore {
     function isSuperAdminEmail() {
       return isSignedIn() &&
              request.auth.token.email_verified == true &&
-             (request.auth.token.email == 'debelstutorials@gmail.com' ||
-              request.auth.token.email == 'destinyabels@gmail.com');
+             request.auth.token.email == 'debelstutorials@gmail.com';
     }
 
     function hasRoleRecord() {
@@ -715,6 +714,33 @@ service cloud.firestore {
                        incoming().keys().hasOnly(['actorId', 'actorEmail', 'action', 'targetType', 'targetId', 'details', 'createdAt']) &&
                        isValidAuditLog(incoming());
       allow update, delete: if false;
+    }
+
+    // 15. Unit Practical Lab Activities (10 activities per study unit, Admin-plannable)
+    match /unit_lab_activities/{activityId} {
+      allow get: if isValidId(activityId) && isSignedIn() && (existing().published == true || isAdmin());
+      allow list: if isSignedIn() && (resource.data.published == true || isAdmin());
+      allow create: if isValidId(activityId) &&
+                       isAdmin() &&
+                       incoming().courseId is string && incoming().courseId.size() >= 1 && incoming().courseId.size() <= 128 &&
+                       incoming().unitId is string && incoming().unitId.size() >= 1 && incoming().unitId.size() <= 128 &&
+                       incoming().unitTitle is string && incoming().unitTitle.size() >= 1 && incoming().unitTitle.size() <= 150 &&
+                       incoming().activityNumber is int && incoming().activityNumber >= 1 && incoming().activityNumber <= 30 &&
+                       incoming().title is string && incoming().title.size() >= 2 && incoming().title.size() <= 150 &&
+                       incoming().instruction is string && incoming().instruction.size() >= 2 && incoming().instruction.size() <= 2000 &&
+                       incoming().starterPrompt is string && incoming().starterPrompt.size() <= 1000 &&
+                       incoming().expectedKeyword is string && incoming().expectedKeyword.size() <= 200 &&
+                       incoming().domain is string && incoming().domain.size() >= 2 && incoming().domain.size() <= 40 &&
+                       incoming().adminPlanned is bool &&
+                       incoming().published is bool &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt);
+      allow update: if isValidId(activityId) &&
+                       isAdmin() &&
+                       incoming().title is string && incoming().title.size() >= 2 && incoming().title.size() <= 150 &&
+                       incoming().instruction is string && incoming().instruction.size() >= 2 && incoming().instruction.size() <= 2000 &&
+                       isValidTimestamp(incoming().updatedAt);
+      allow delete: if isValidId(activityId) && isAdmin();
     }
   }
 }

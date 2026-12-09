@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Login
 import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Workspaces
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -88,7 +89,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -343,24 +347,144 @@ fun AppContent(prefsRepo: PreferencesRepository) {
     val localAuth = remember(context) { LocalAuthManager(context) }
     val localStore = remember(context) { LocalLmsStore(context) }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
     var releaseInfo by remember { mutableStateOf<com.example.util.ReleaseInfo?>(null) }
     var showUpdateDialog by remember { mutableStateOf(false) }
+    var isDownloadingUpdate by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableStateOf(0f) }
+    var updateStatusMessage by remember { mutableStateOf<String?>(null) }
+    var updateStatusError by remember { mutableStateOf(false) }
+    var needsInstallPerm by remember { mutableStateOf(false) }
+    var downloadedApkFile by remember { mutableStateOf<java.io.File?>(null) }
 
-    LaunchedEffect(Unit) {
+    suspend fun performAutoUpdateCheck(force: Boolean) {
+        if (!force && !com.example.util.AppUpdateChecker.shouldAutoCheckOnResume(context)) return
         val info = com.example.util.AppUpdateChecker.checkForUpdate(BuildConfig.VERSION_NAME)
+        com.example.util.AppUpdateChecker.recordCheckCompleted(context)
         if (info != null) {
             releaseInfo = info
-            showUpdateDialog = true
+            if (force || !com.example.util.AppUpdateChecker.isVersionSkipped(context, info.versionName)) {
+                showUpdateDialog = true
+            }
+        } else if (force) {
+            android.widget.Toast.makeText(
+                context,
+                "Debels Tech Academy v${BuildConfig.VERSION_NAME} is up to date.",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
         }
     }
 
+    LaunchedEffect(Unit) {
+        performAutoUpdateCheck(force = false)
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                scope.launch {
+                    val readyApk = downloadedApkFile
+                    if (needsInstallPerm && readyApk != null && readyApk.exists() &&
+                        com.example.util.AppUpdateChecker.canInstallPackages(context)
+                    ) {
+                        needsInstallPerm = false
+                        val res = com.example.util.AppUpdateChecker.installDownloadedApk(context, readyApk)
+                        if (res is com.example.util.ApkInstallDispatchResult.LaunchedInstaller) {
+                            showUpdateDialog = false
+                        }
+                    } else {
+                        performAutoUpdateCheck(force = false)
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     if (showUpdateDialog && releaseInfo != null) {
+        val activeRelease = releaseInfo!!
         com.example.ui.components.UpdateAvailableDialog(
-            releaseInfo = releaseInfo!!,
+            releaseInfo = activeRelease,
+            currentVersionName = BuildConfig.VERSION_NAME,
+            isDownloading = isDownloadingUpdate,
+            downloadProgress = downloadProgress,
+            statusMessage = updateStatusMessage,
+            isError = updateStatusError,
+            needsInstallPermission = needsInstallPerm,
             onDismiss = { showUpdateDialog = false },
-            onUpdateClick = {
-                com.example.util.AppUpdateChecker.openDownloadPage(context, releaseInfo!!.downloadUrl)
+            onSkipVersion = {
+                com.example.util.AppUpdateChecker.markVersionSkipped(context, activeRelease.versionName)
                 showUpdateDialog = false
+            },
+            onOpenSettingsForInstall = {
+                com.example.util.AppUpdateChecker.openInstallPermissionSettings(context)
+            },
+            onOpenInBrowser = {
+                com.example.util.AppUpdateChecker.openDownloadPage(context, activeRelease.htmlPageUrl)
+            },
+            onUpdateClick = {
+                if (!activeRelease.isDirectApk) {
+                    com.example.util.AppUpdateChecker.openDownloadPage(context, activeRelease.downloadUrl)
+                    showUpdateDialog = false
+                } else if (downloadedApkFile?.exists() == true && !updateStatusError) {
+                    when (val res = com.example.util.AppUpdateChecker.installDownloadedApk(context, downloadedApkFile!!)) {
+                        is com.example.util.ApkInstallDispatchResult.LaunchedInstaller -> {
+                            needsInstallPerm = false
+                            showUpdateDialog = false
+                        }
+                        is com.example.util.ApkInstallDispatchResult.NeedsInstallPermission -> {
+                            needsInstallPerm = true
+                            updateStatusError = false
+                            updateStatusMessage = "Please allow installing apps from Debels Academy in Settings, then return here."
+                        }
+                        is com.example.util.ApkInstallDispatchResult.Failed -> {
+                            updateStatusError = true
+                            updateStatusMessage = res.reason
+                        }
+                    }
+                } else {
+                    scope.launch {
+                        isDownloadingUpdate = true
+                        downloadProgress = 0.05f
+                        updateStatusMessage = null
+                        updateStatusError = false
+                        needsInstallPerm = false
+                        val result = com.example.util.AppUpdateChecker.downloadVerifiedApk(context, activeRelease) { p ->
+                            downloadProgress = p
+                        }
+                        isDownloadingUpdate = false
+                        when (result) {
+                            is com.example.util.ApkDownloadResult.Ready -> {
+                                downloadedApkFile = result.apkFile
+                                when (val inst = com.example.util.AppUpdateChecker.installDownloadedApk(context, result.apkFile)) {
+                                    is com.example.util.ApkInstallDispatchResult.LaunchedInstaller -> {
+                                        updateStatusError = false
+                                        updateStatusMessage = "Installer launched!"
+                                        showUpdateDialog = false
+                                    }
+                                    is com.example.util.ApkInstallDispatchResult.NeedsInstallPermission -> {
+                                        needsInstallPerm = true
+                                        updateStatusError = false
+                                        updateStatusMessage = "APK verified & ready. Tap 'Allow App Installs in Settings' to finish updating."
+                                    }
+                                    is com.example.util.ApkInstallDispatchResult.Failed -> {
+                                        updateStatusError = true
+                                        updateStatusMessage = inst.reason
+                                    }
+                                }
+                            }
+                            is com.example.util.ApkDownloadResult.InvalidApk -> {
+                                updateStatusError = true
+                                updateStatusMessage = result.reason
+                            }
+                            is com.example.util.ApkDownloadResult.NetworkError -> {
+                                updateStatusError = true
+                                updateStatusMessage = result.reason
+                            }
+                        }
+                    }
+                }
             }
         )
     }
@@ -423,6 +547,12 @@ fun AppContent(prefsRepo: PreferencesRepository) {
             GuestCatalogShell(
                 isDarkMode = isDarkMode,
                 firebaseAvailable = firebaseAvailable,
+                hasAvailableUpdate = releaseInfo != null,
+                onCheckUpdates = {
+                    val info = releaseInfo
+                    if (info != null) showUpdateDialog = true
+                    else scope.launch { performAutoUpdateCheck(force = true) }
+                },
                 onToggleDarkMode = { enabled -> scope.launch { prefsRepo.setDarkMode(enabled) } },
                 onRequestSignIn = { isGuestExploreMode = false }
             )
@@ -430,12 +560,12 @@ fun AppContent(prefsRepo: PreferencesRepository) {
             AuthScreen(
                 firebaseAvailable = firebaseAvailable,
                 onAuthSuccess = { email ->
-                    val normalized = LocalAuthManager.normalizeEmail(email).ifBlank {
-                        LocalAuthManager.SUPER_ADMIN_EMAIL
+                    val normalized = LocalAuthManager.normalizeEmail(email)
+                    if (normalized.isNotBlank()) {
+                        localAuth.setActiveSessionEmail(normalized)
+                        localAuthEmail = normalized
+                        isGuestExploreMode = false
                     }
-                    localAuth.setActiveSessionEmail(normalized)
-                    localAuthEmail = normalized
-                    isGuestExploreMode = false
                 },
                 onExploreAsGuest = { isGuestExploreMode = true }
             )
@@ -473,6 +603,12 @@ fun AppContent(prefsRepo: PreferencesRepository) {
             )
             AuthenticatedAcademyShell(
                 viewModel = viewModel,
+                hasAvailableUpdate = releaseInfo != null,
+                onCheckUpdates = {
+                    val info = releaseInfo
+                    if (info != null) showUpdateDialog = true
+                    else scope.launch { performAutoUpdateCheck(force = true) }
+                },
                 onSignOut = {
                     signOutUser(credentialManager, scope, context) {
                         currentUser = null
@@ -489,6 +625,8 @@ fun AppContent(prefsRepo: PreferencesRepository) {
 private fun GuestCatalogShell(
     isDarkMode: Boolean,
     firebaseAvailable: Boolean,
+    hasAvailableUpdate: Boolean = false,
+    onCheckUpdates: () -> Unit = {},
     onToggleDarkMode: (Boolean) -> Unit,
     onRequestSignIn: () -> Unit
 ) {
@@ -538,6 +676,16 @@ private fun GuestCatalogShell(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = DeepNavy),
                 actions = {
                     IconButton(
+                        onClick = onCheckUpdates,
+                        modifier = Modifier.testTag("guest_check_updates_button")
+                    ) {
+                        Icon(
+                            Icons.Default.SystemUpdate,
+                            contentDescription = "Check for app updates",
+                            tint = if (hasAvailableUpdate) Color(0xFF34D399) else Color.White
+                        )
+                    }
+                    IconButton(
                         onClick = { onToggleDarkMode(!isDarkMode) },
                         modifier = Modifier.testTag("guest_toggle_theme_button")
                     ) {
@@ -579,6 +727,8 @@ private fun GuestCatalogShell(
 @Composable
 private fun AuthenticatedAcademyShell(
     viewModel: AcademyViewModel,
+    hasAvailableUpdate: Boolean = false,
+    onCheckUpdates: () -> Unit = {},
     onSignOut: () -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -586,26 +736,23 @@ private fun AuthenticatedAcademyShell(
     val verifySearched by viewModel.verifySearched.collectAsStateWithLifecycle()
     val bankPaymentModal by viewModel.bankPaymentModal.collectAsStateWithLifecycle()
 
+    val isOfficialSuperAdmin = state.role == UserRole.SUPER_ADMIN &&
+        state.profile?.email.equals(LocalAuthManager.SUPER_ADMIN_EMAIL, ignoreCase = true)
+
     var userNavigatedManually by remember(viewModel.currentUserId) { mutableStateOf(false) }
-    var lastAutoRoutedRole by remember(viewModel.currentUserId) { mutableStateOf<UserRole?>(null) }
+    var lastAutoRoutedAdmin by remember(viewModel.currentUserId) { mutableStateOf<Boolean?>(null) }
     var activeDestination by remember(viewModel.currentUserId) {
         mutableStateOf(
-            when (state.role) {
-                UserRole.SUPER_ADMIN, UserRole.ADMIN -> AppDestination.ADMIN
-                UserRole.INSTRUCTOR -> AppDestination.INSTRUCTOR
-                UserRole.STUDENT -> AppDestination.STUDENT
-            }
+            if (isOfficialSuperAdmin) AppDestination.ADMIN else AppDestination.STUDENT
         )
     }
 
-    LaunchedEffect(viewModel.currentUserId, state.role) {
-        if (!userNavigatedManually && lastAutoRoutedRole != state.role) {
-            activeDestination = when (state.role) {
-                UserRole.SUPER_ADMIN, UserRole.ADMIN -> AppDestination.ADMIN
-                UserRole.INSTRUCTOR -> AppDestination.INSTRUCTOR
-                UserRole.STUDENT -> AppDestination.STUDENT
-            }
-            lastAutoRoutedRole = state.role
+    LaunchedEffect(viewModel.currentUserId, isOfficialSuperAdmin) {
+        if (!userNavigatedManually && lastAutoRoutedAdmin != isOfficialSuperAdmin) {
+            activeDestination = if (isOfficialSuperAdmin) AppDestination.ADMIN else AppDestination.STUDENT
+            lastAutoRoutedAdmin = isOfficialSuperAdmin
+        } else if (!isOfficialSuperAdmin && (activeDestination == AppDestination.ADMIN || activeDestination == AppDestination.INSTRUCTOR)) {
+            activeDestination = AppDestination.STUDENT
         }
     }
 
@@ -621,11 +768,11 @@ private fun AuthenticatedAcademyShell(
         }
     }
 
-    val availableDestinations = remember(state.role) {
-        when (state.role) {
-            UserRole.SUPER_ADMIN, UserRole.ADMIN -> AppDestination.entries
-            UserRole.INSTRUCTOR -> listOf(AppDestination.EXPLORE, AppDestination.STUDENT, AppDestination.INSTRUCTOR)
-            UserRole.STUDENT -> listOf(AppDestination.EXPLORE, AppDestination.STUDENT)
+    val availableDestinations = remember(isOfficialSuperAdmin) {
+        if (isOfficialSuperAdmin) {
+            listOf(AppDestination.ADMIN, AppDestination.EXPLORE, AppDestination.STUDENT)
+        } else {
+            listOf(AppDestination.EXPLORE, AppDestination.STUDENT)
         }
     }
 
@@ -660,6 +807,16 @@ private fun AuthenticatedAcademyShell(
                         },
                         colors = TopAppBarDefaults.topAppBarColors(containerColor = DeepNavy),
                         actions = {
+                            IconButton(
+                                onClick = onCheckUpdates,
+                                modifier = Modifier.testTag("check_updates_button")
+                            ) {
+                                Icon(
+                                    Icons.Default.SystemUpdate,
+                                    contentDescription = "Check for app updates",
+                                    tint = if (hasAvailableUpdate) Color(0xFF34D399) else Color.White
+                                )
+                            }
                             IconButton(
                                 onClick = { viewModel.toggleDarkMode(!state.isDarkMode) },
                                 modifier = Modifier.testTag("toggle_theme_button")
@@ -749,30 +906,80 @@ private fun AuthenticatedAcademyShell(
                                 onUpdateProfile = { n, p, c, b, u, e -> viewModel.updateProfile(n, p, c, b, u, e) },
                                 onMarkNotificationRead = { viewModel.markNotificationRead(it) }
                             )
-                            AppDestination.INSTRUCTOR -> InstructorPortalScreen(
-                                state = state,
-                                onCreateCourse = { a, t, s, l, h, p, tier -> viewModel.createCourse(a, t, s, l, h, p, tier) },
-                                onGradeLab = { id, sc, fb -> viewModel.gradeLabSubmission(id, sc, fb) },
-                                onGradeExam = { id, sc, fb -> viewModel.gradeExamAttempt(id, sc, fb) },
-                                onOpenCourse = {
-                                    activeWorkspaceInitialTab = 0
-                                    activeCourseWorkspace = it
-                                }
-                            )
-                            AppDestination.ADMIN -> SuperAdminPortalScreen(
-                                state = state,
-                                onSeedCatalog = { viewModel.seedCatalogNow() },
-                                onChangeAdminPassword = { cur, np, cp, cb ->
-                                    viewModel.changeSuperAdminPassword(cur, np, cp, cb)
-                                },
-                                onUpdateUserRole = { u, r, st -> viewModel.updateUserRoleAndStatus(u, r, st) },
-                                onCreateAcademy = { c, t, d, tp -> viewModel.createAcademy(c, t, d, tp) },
-                                onCreateCourse = { a, t, s, l, h, p, tier -> viewModel.createCourse(a, t, s, l, h, p, tier) },
-                                onUpdateCertStatus = { id, st, rs -> viewModel.updateCertificateStatus(id, st, rs) },
-                                onUpdatePricing = { plan, np -> viewModel.updatePricingPlan(plan, np) },
-                                onReviewBankPayment = { p, st, v, note -> viewModel.adminReviewBankPayment(p, st, v, note) },
-                                onUpsertCms = { id, tp, sl, ti, sub, bd -> viewModel.upsertCms(id, tp, sl, ti, sub, bd) }
-                            )
+                            AppDestination.INSTRUCTOR -> if (isOfficialSuperAdmin) {
+                                InstructorPortalScreen(
+                                    state = state,
+                                    onCreateCourse = { a, t, s, l, h, p, tier -> viewModel.createCourse(a, t, s, l, h, p, tier) },
+                                    onGradeLab = { id, sc, fb -> viewModel.gradeLabSubmission(id, sc, fb) },
+                                    onGradeExam = { id, sc, fb -> viewModel.gradeExamAttempt(id, sc, fb) },
+                                    onOpenCourse = {
+                                        activeWorkspaceInitialTab = 0
+                                        activeCourseWorkspace = it
+                                    }
+                                )
+                            } else {
+                                StudentDashboardScreen(
+                                    state = state,
+                                    onOpenCourseAtTab = { c, tab ->
+                                        activeWorkspaceInitialTab = tab
+                                        activeCourseWorkspace = c
+                                    },
+                                    onEnrollCourse = { c -> viewModel.enrollInCourse(c, c.lessonCount.toInt()) },
+                                    onOpenCertificationCheckout = { c, enr -> viewModel.openCertificationCheckout(c, enr) },
+                                    onOpenUploadReceipt = { preselected -> viewModel.openGeneralPaymentModal(preselected) },
+                                    onResubmitReceipt = { p -> viewModel.openReceiptResubmitModal(p) },
+                                    onIssueFromVerifiedPayment = { p -> viewModel.issueCertificateFromVerifiedPayment(p) },
+                                    onUpdateProfile = { n, p, c, b, u, e -> viewModel.updateProfile(n, p, c, b, u, e) },
+                                    onMarkNotificationRead = { viewModel.markNotificationRead(it) }
+                                )
+                            }
+                            AppDestination.ADMIN -> if (isOfficialSuperAdmin) {
+                                SuperAdminPortalScreen(
+                                    state = state,
+                                    observeQuestionsForExam = { eid -> viewModel.observeQuestionsForExam(eid) },
+                                    onSeedCatalog = { viewModel.seedCatalogNow() },
+                                    onChangeAdminPassword = { cur, np, cp, cb ->
+                                        viewModel.changeSuperAdminPassword(cur, np, cp, cb)
+                                    },
+                                    onUpdateUserRole = { u, r, st -> viewModel.updateUserRoleAndStatus(u, r, st) },
+                                    onCreateAcademy = { c, t, d, tp -> viewModel.createAcademy(c, t, d, tp) },
+                                    onCreateCourse = { a, t, s, l, h, p, tier -> viewModel.createCourse(a, t, s, l, h, p, tier) },
+                                    onSaveLesson = { cid, eid, sec, ti, tp, body, code, vurl, att, mins ->
+                                        viewModel.saveCourseLesson(cid, eid, sec, ti, tp, body, code, vurl, att, mins)
+                                    },
+                                    onSaveExamSettings = { cid, et, mins, pass, maxAtt, rand ->
+                                        viewModel.saveExaminationSettings(cid, et, mins, pass, maxAtt, rand)
+                                    },
+                                    onSaveExamQuestion = { eid, cid, qid, pr, qt, opts, cidx, cans, pts ->
+                                        viewModel.saveExamQuestion(eid, cid, qid, pr, qt, opts, cidx, cans, pts)
+                                    },
+                                    onDeleteExamQuestion = { eid, qid ->
+                                        viewModel.deleteExamQuestion(eid, qid)
+                                    },
+                                    onPlanUnitLabActivity = { crs, les, num, ti, inst, st, kw ->
+                                        viewModel.planUnitLabActivity(crs, les, num, ti, inst, st, kw)
+                                    },
+                                    onUpdateCertStatus = { id, st, rs -> viewModel.updateCertificateStatus(id, st, rs) },
+                                    onUpdatePricing = { plan, np -> viewModel.updatePricingPlan(plan, np) },
+                                    onReviewBankPayment = { p, st, v, note -> viewModel.adminReviewBankPayment(p, st, v, note) },
+                                    onUpsertCms = { id, tp, sl, ti, sub, bd -> viewModel.upsertCms(id, tp, sl, ti, sub, bd) }
+                                )
+                            } else {
+                                StudentDashboardScreen(
+                                    state = state,
+                                    onOpenCourseAtTab = { c, tab ->
+                                        activeWorkspaceInitialTab = tab
+                                        activeCourseWorkspace = c
+                                    },
+                                    onEnrollCourse = { c -> viewModel.enrollInCourse(c, c.lessonCount.toInt()) },
+                                    onOpenCertificationCheckout = { c, enr -> viewModel.openCertificationCheckout(c, enr) },
+                                    onOpenUploadReceipt = { preselected -> viewModel.openGeneralPaymentModal(preselected) },
+                                    onResubmitReceipt = { p -> viewModel.openReceiptResubmitModal(p) },
+                                    onIssueFromVerifiedPayment = { p -> viewModel.issueCertificateFromVerifiedPayment(p) },
+                                    onUpdateProfile = { n, p, c, b, u, e -> viewModel.updateProfile(n, p, c, b, u, e) },
+                                    onMarkNotificationRead = { viewModel.markNotificationRead(it) }
+                                )
+                            }
                         }
                     }
                 }

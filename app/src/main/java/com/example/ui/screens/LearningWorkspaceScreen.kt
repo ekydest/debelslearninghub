@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import android.widget.MediaController
+import android.widget.VideoView
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,8 +39,6 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.ReceiptLong
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Timer
@@ -49,7 +49,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -81,22 +80,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.R
 import com.example.data.model.Course
 import com.example.data.model.CourseLesson
-import com.example.data.model.Enrollment
 import com.example.data.model.ExamAttempt
 import com.example.data.model.ExamQuestion
 import com.example.data.model.Examination
-import com.example.data.model.LabSubmission
-import com.example.data.model.PracticalLab
+import com.example.data.seed.DefaultLabCurriculum
 import com.example.ui.components.StatusBadge
 import com.example.ui.theme.AcademicGold
 import com.example.ui.theme.CrimsonAlert
@@ -130,8 +125,12 @@ fun LearningWorkspaceScreen(
         else kotlinx.coroutines.flow.flowOf(emptyList())
     }.collectAsStateWithLifecycle(initialValue = emptyList())
 
+    val unitActivities = remember(course, lessons, state.unitLabActivities) {
+        DefaultLabCurriculum.mergeUnitActivities(course, lessons, state.unitLabActivities)
+    }
+
     var selectedTab by remember(course.id, initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) }
-    val tabs = listOf("Lessons (${lessons.size})", "Practical Labs (${courseLabs.size})", "Final Exam")
+    val tabs = listOf("Lessons (${lessons.size})", "Live Labs (${unitActivities.size})", "Final Exam")
 
     Scaffold(
         topBar = {
@@ -215,6 +214,13 @@ fun LearningWorkspaceScreen(
                         onGoToExam = { selectedTab = 2 }
                     )
                     1 -> PracticalLabsPane(
+                        lessons = lessons,
+                        unitActivities = unitActivities,
+                        completedUnitActivityIds = state.completedUnitActivityIds,
+                        unitActivityResponses = state.unitActivityResponses,
+                        onCompleteUnitActivity = { lesson, act, response ->
+                            viewModel.completeUnitLabActivity(course, lesson, act, response, lessons.size)
+                        },
                         labs = courseLabs,
                         enrollment = enrollment,
                         submissions = state.labSubmissions.associateBy { it.labId },
@@ -440,7 +446,62 @@ private fun LessonDetailDialog(
                     .heightIn(max = 460.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Interactive Video Lesson Player
+                // Video Lesson Player (Embedded Native VideoView for uploaded/HTTP videos + Interactive Chapter Guide)
+                val hasDirectVideo = lesson.videoUrl.startsWith("http://", ignoreCase = true) ||
+                    lesson.videoUrl.startsWith("https://", ignoreCase = true) ||
+                    lesson.videoUrl.startsWith("file://", ignoreCase = true) ||
+                    lesson.videoUrl.startsWith("content://", ignoreCase = true)
+
+                if (hasDirectVideo) {
+                    item {
+                        var videoError by remember(lesson.id, lesson.videoUrl) { mutableStateOf<String?>(null) }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color.Black,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column {
+                                Box(modifier = Modifier.fillMaxWidth().height(200.dp)) {
+                                    AndroidView(
+                                        factory = { ctx ->
+                                            VideoView(ctx).apply {
+                                                val controller = MediaController(ctx)
+                                                controller.setAnchorView(this)
+                                                setMediaController(controller)
+                                                setOnPreparedListener { mp ->
+                                                    mp.isLooping = false
+                                                }
+                                                setOnErrorListener { _, _, _ ->
+                                                    videoError = "Unable to stream video (${lesson.videoUrl.take(40)}). Study notes remain accessible below."
+                                                    true
+                                                }
+                                                setVideoURI(Uri.parse(lesson.videoUrl))
+                                                requestFocus()
+                                            }
+                                        },
+                                        update = { view ->
+                                            val targetUri = Uri.parse(lesson.videoUrl)
+                                            if (view.tag != lesson.videoUrl) {
+                                                view.tag = lesson.videoUrl
+                                                view.setVideoURI(targetUri)
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                if (!videoError.isNullOrBlank()) {
+                                    Text(
+                                        text = videoError!!,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = AcademicGold,
+                                        modifier = Modifier.padding(10.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 item {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
@@ -647,125 +708,6 @@ private fun LessonDetailDialog(
             }
         }
     )
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun PracticalLabsPane(
-    labs: List<PracticalLab>,
-    enrollment: Enrollment?,
-    submissions: Map<String, LabSubmission>,
-    onSubmitLab: (PracticalLab, String) -> Unit
-) {
-    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item {
-            Box(
-                modifier = Modifier.fillMaxWidth().height(120.dp).clip(RoundedCornerShape(16.dp))
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_lab_banner),
-                    contentDescription = "Isolated practical lab sandbox",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-                Box(
-                    modifier = Modifier.fillMaxSize().background(DeepNavy.copy(alpha = 0.72f)).padding(14.dp),
-                    contentAlignment = Alignment.BottomStart
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Security, contentDescription = null, tint = Color(0xFF60A5FA))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            "Isolated Sandbox Practical Environment",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Color.White
-                        )
-                    }
-                }
-            }
-        }
-
-        if (labs.isEmpty()) {
-            item { Text("No practical labs configured for this course yet.") }
-        } else {
-            items(labs, key = { it.id }) { lab ->
-                val existingSub = submissions[lab.id]
-                var codeText by remember(lab.id, existingSub?.submissionText) {
-                    mutableStateOf(existingSub?.submissionText ?: lab.starterCode)
-                }
-                val isPassed = enrollment?.completedLabIds?.contains(lab.id) == true
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            StatusBadge(lab.domain, SubtlePurple)
-                            if (existingSub != null) {
-                                StatusBadge(
-                                    "Score: ${existingSub.instructorScore}/100 (${existingSub.status})",
-                                    if (isPassed || existingSub.instructorScore >= 60L) EmeraldVerified else AcademicGold
-                                )
-                            }
-                        }
-                        Text(lab.title, style = MaterialTheme.typography.titleLarge)
-                        Text(lab.prompt, style = MaterialTheme.typography.bodyMedium)
-                        Text(lab.isolatedModeNote, style = MaterialTheme.typography.bodySmall, color = ElectricBlue)
-
-                        if (lab.expectedKeywords.isNotEmpty()) {
-                            Text("Sandbox Evaluation Checklist:", style = MaterialTheme.typography.labelLarge)
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                lab.expectedKeywords.forEach { kw ->
-                                    val satisfied = codeText.contains(kw, ignoreCase = true)
-                                    FilterChip(
-                                        selected = satisfied,
-                                        onClick = {},
-                                        enabled = false,
-                                        label = {
-                                            Text(
-                                                text = if (satisfied) "✓ $kw" else kw,
-                                                style = MaterialTheme.typography.labelSmall
-                                            )
-                                        }
-                                    )
-                                }
-                            }
-                        }
-
-                        OutlinedTextField(
-                            value = codeText,
-                            onValueChange = { codeText = it },
-                            label = { Text("Sandbox Code / Configuration") },
-                            minLines = 5,
-                            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                            modifier = Modifier.fillMaxWidth().testTag("lab_editor_${lab.id}")
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = { codeText = lab.starterCode },
-                                modifier = Modifier.testTag("reset_lab_${lab.id}")
-                            ) {
-                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Reset")
-                            }
-                            Button(
-                                onClick = { onSubmitLab(lab, codeText) },
-                                modifier = Modifier.weight(1f).testTag("submit_lab_${lab.id}")
-                            ) {
-                                Icon(Icons.Default.Terminal, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Evaluate & Submit Lab")
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 private data class QuestionReview(

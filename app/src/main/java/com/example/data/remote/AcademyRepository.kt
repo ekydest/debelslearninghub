@@ -17,6 +17,7 @@ import com.example.data.model.NotificationItem
 import com.example.data.model.PaymentRecord
 import com.example.data.model.PracticalLab
 import com.example.data.model.PricingPlan
+import com.example.data.model.UnitLabActivity
 import com.example.data.model.UserProfile
 import com.example.data.model.UserRole
 import com.google.firebase.Firebase
@@ -54,8 +55,7 @@ class AcademyRepository(
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
 
     private fun isSuperAdminEmail(email: String?): Boolean =
-        email.equals("debelstutorials@gmail.com", ignoreCase = true) ||
-            email.equals("destinyabels@gmail.com", ignoreCase = true)
+        email.equals("debelstutorials@gmail.com", ignoreCase = true)
 
     suspend fun ensureUserBootstrapped(): Result<UserProfile> {
         val user = auth.currentUser
@@ -70,7 +70,7 @@ class AcademyRepository(
             val assignedRole = if (isVerifiedSuperAdmin) {
                 UserRole.SUPER_ADMIN.name
             } else {
-                roleSnap.getString("role") ?: UserRole.STUDENT.name
+                UserRole.STUDENT.name
             }
 
             if (!roleSnap.exists() || isVerifiedSuperAdmin) {
@@ -111,7 +111,7 @@ class AcademyRepository(
                 )
             } else {
                 val currentStoredRole = userSnap.getString("role") ?: UserRole.STUDENT.name
-                if (assignedRole != currentStoredRole && isVerifiedSuperAdmin) {
+                if (assignedRole != currentStoredRole) {
                     userRef.update(
                         mapOf(
                             "role" to assignedRole,
@@ -120,7 +120,7 @@ class AcademyRepository(
                     ).await()
                 }
             }
-            val effectiveRole = if (isSuperAdminEmail(user.email)) UserRole.SUPER_ADMIN.name else assignedRole
+            val effectiveRole = if (isSuperAdminEmail(user.email)) UserRole.SUPER_ADMIN.name else UserRole.STUDENT.name
             val refreshed = (userRef.get().await().toObject(UserProfile::class.java, ServerTimestampBehavior.ESTIMATE)
                 ?: UserProfile(userId = uid, fullName = user.displayName ?: "Debels Scholar", email = user.email ?: "", role = effectiveRole))
                 .copy(role = effectiveRole)
@@ -164,6 +164,9 @@ class AcademyRepository(
 
     fun observePublishedCms(): Flow<List<CmsContent>> =
         observePublishedCollection("cms_content", CmsContent::class.java)
+
+    fun observePublishedUnitLabActivities(): Flow<List<UnitLabActivity>> =
+        observePublishedCollection("unit_lab_activities", UnitLabActivity::class.java)
 
     fun observeCourseLessons(courseId: String): Flow<List<CourseLesson>> = flow {
         if (courseId.isBlank()) return@flow

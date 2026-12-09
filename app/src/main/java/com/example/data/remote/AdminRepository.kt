@@ -8,10 +8,14 @@ import com.example.data.model.CertificateRecord
 import com.example.data.model.CmsContent
 import com.example.data.model.ContactMessage
 import com.example.data.model.Course
+import com.example.data.model.CourseLesson
 import com.example.data.model.ExamAttempt
+import com.example.data.model.ExamQuestion
+import com.example.data.model.Examination
 import com.example.data.model.LabSubmission
 import com.example.data.model.PaymentRecord
 import com.example.data.model.PricingPlan
+import com.example.data.model.UnitLabActivity
 import com.example.data.model.UserProfile
 import com.example.data.seed.DefaultCatalog
 import com.google.firebase.Firebase
@@ -513,6 +517,225 @@ class AdminRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, "exam_attempts/$attemptId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun upsertCourseLesson(lesson: CourseLesson): Result<Unit> {
+        val path = "courses/${lesson.courseId}/lessons/${lesson.id}"
+        return try {
+            requireUserId()
+            val ref = db.document(path)
+            if (ref.get().await().exists()) {
+                ref.update(
+                    mapOf(
+                        "sectionTitle" to lesson.sectionTitle.trim().take(120),
+                        "title" to lesson.title.trim().take(150),
+                        "contentType" to lesson.contentType,
+                        "bodyMarkdown" to lesson.bodyMarkdown.trim().take(10000),
+                        "codeSnippet" to lesson.codeSnippet.take(5000),
+                        "videoUrl" to lesson.videoUrl.take(500),
+                        "attachmentName" to lesson.attachmentName.take(200),
+                        "durationMinutes" to lesson.durationMinutes.coerceIn(1L, 600L),
+                        "orderIndex" to lesson.orderIndex.coerceIn(0L, 500L),
+                        "published" to lesson.published,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                ref.set(
+                    mapOf(
+                        "courseId" to lesson.courseId,
+                        "sectionTitle" to lesson.sectionTitle.trim().take(120),
+                        "title" to lesson.title.trim().take(150),
+                        "contentType" to lesson.contentType,
+                        "bodyMarkdown" to lesson.bodyMarkdown.trim().take(10000),
+                        "codeSnippet" to lesson.codeSnippet.take(5000),
+                        "videoUrl" to lesson.videoUrl.take(500),
+                        "attachmentName" to lesson.attachmentName.take(200),
+                        "durationMinutes" to lesson.durationMinutes.coerceIn(1L, 600L),
+                        "orderIndex" to lesson.orderIndex.coerceIn(0L, 500L),
+                        "published" to lesson.published,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            writeAuditLog("UPSERT_LESSON", "course_lesson", lesson.id, "Published lesson '${lesson.title}' for ${lesson.courseId}")
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun upsertExamination(exam: Examination): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "examinations/${exam.id}"
+        return try {
+            val ref = db.document(path)
+            if (ref.get().await().exists()) {
+                ref.update(
+                    mapOf(
+                        "title" to exam.title.trim().take(150),
+                        "durationMinutes" to exam.durationMinutes.coerceIn(5L, 360L),
+                        "passMarkPercent" to exam.passMarkPercent.coerceIn(1L, 100L),
+                        "maxAttempts" to exam.maxAttempts.coerceIn(1L, 20L),
+                        "randomizeQuestions" to exam.randomizeQuestions,
+                        "randomizeOptions" to exam.randomizeOptions,
+                        "scheduledAtText" to exam.scheduledAtText.take(80),
+                        "published" to exam.published,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                ref.set(
+                    mapOf(
+                        "courseId" to exam.courseId,
+                        "instructorId" to exam.instructorId.ifBlank { uid },
+                        "title" to exam.title.trim().take(150),
+                        "durationMinutes" to exam.durationMinutes.coerceIn(5L, 360L),
+                        "passMarkPercent" to exam.passMarkPercent.coerceIn(1L, 100L),
+                        "maxAttempts" to exam.maxAttempts.coerceIn(1L, 20L),
+                        "randomizeQuestions" to exam.randomizeQuestions,
+                        "randomizeOptions" to exam.randomizeOptions,
+                        "scheduledAtText" to exam.scheduledAtText.take(80),
+                        "published" to exam.published,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            writeAuditLog("UPSERT_EXAM", "examination", exam.id, "Updated exam '${exam.title}'")
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun upsertExamQuestion(question: ExamQuestion): Result<Unit> {
+        val path = "examinations/${question.examId}/questions/${question.id}"
+        return try {
+            requireUserId()
+            val ref = db.document(path)
+            val cleanOptions = question.options.take(6).map { it.trim().take(200) }
+            if (ref.get().await().exists()) {
+                ref.update(
+                    mapOf(
+                        "prompt" to question.prompt.trim().take(1000),
+                        "questionType" to question.questionType,
+                        "options" to cleanOptions,
+                        "correctOptionIndex" to question.correctOptionIndex.coerceIn(-1L, 5L),
+                        "correctAnswerText" to question.correctAnswerText.trim().take(500),
+                        "points" to question.points.coerceIn(1L, 100L),
+                        "published" to question.published
+                    )
+                ).await()
+            } else {
+                ref.set(
+                    mapOf(
+                        "examId" to question.examId,
+                        "prompt" to question.prompt.trim().take(1000),
+                        "questionType" to question.questionType,
+                        "options" to cleanOptions,
+                        "correctOptionIndex" to question.correctOptionIndex.coerceIn(-1L, 5L),
+                        "correctAnswerText" to question.correctAnswerText.trim().take(500),
+                        "points" to question.points.coerceIn(1L, 100L),
+                        "published" to question.published,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            writeAuditLog("UPSERT_EXAM_QUESTION", "exam_question", question.id, "Saved question for ${question.examId}")
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteExamQuestion(examId: String, questionId: String): Result<Unit> {
+        val path = "examinations/$examId/questions/$questionId"
+        return try {
+            requireUserId()
+            db.document(path).delete().await()
+            writeAuditLog("DELETE_EXAM_QUESTION", "exam_question", questionId, "Deleted question $questionId from $examId")
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun upsertUnitLabActivity(activity: UnitLabActivity): Result<Unit> {
+        val path = "unit_lab_activities/${activity.id}"
+        return try {
+            requireUserId()
+            val ref = db.document(path)
+            if (ref.get().await().exists()) {
+                ref.update(
+                    mapOf(
+                        "unitTitle" to activity.unitTitle.trim().take(150),
+                        "activityNumber" to activity.activityNumber.coerceIn(1L, 30L),
+                        "title" to activity.title.trim().take(150),
+                        "instruction" to activity.instruction.trim().take(2000),
+                        "starterPrompt" to activity.starterPrompt.take(1000),
+                        "expectedKeyword" to activity.expectedKeyword.trim().take(200),
+                        "domain" to activity.domain,
+                        "adminPlanned" to true,
+                        "published" to activity.published,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                ref.set(
+                    mapOf(
+                        "courseId" to activity.courseId,
+                        "unitId" to activity.unitId,
+                        "unitTitle" to activity.unitTitle.trim().take(150),
+                        "activityNumber" to activity.activityNumber.coerceIn(1L, 30L),
+                        "title" to activity.title.trim().take(150),
+                        "instruction" to activity.instruction.trim().take(2000),
+                        "starterPrompt" to activity.starterPrompt.take(1000),
+                        "expectedKeyword" to activity.expectedKeyword.trim().take(200),
+                        "domain" to activity.domain,
+                        "adminPlanned" to true,
+                        "published" to activity.published,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            writeAuditLog("PLAN_UNIT_LAB", "unit_lab_activity", activity.id, "Planned step #${activity.activityNumber} for ${activity.unitTitle}")
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteUnitLabActivity(activityId: String): Result<Unit> {
+        val path = "unit_lab_activities/$activityId"
+        return try {
+            requireUserId()
+            db.document(path).delete().await()
+            writeAuditLog("DELETE_UNIT_LAB", "unit_lab_activity", activityId, "Removed custom lab activity $activityId")
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }

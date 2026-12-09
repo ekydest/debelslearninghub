@@ -1,21 +1,46 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# R8 / ProGuard hardening rules for Debels Tech Academy
+-repackageclasses 'o'
+-allowaccessmodification
+-optimizationpasses 5
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Strip debug & verbose logging in release builds to reduce reverse-engineering surface
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+    public static int w(...);
+}
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Preserve line numbers safely for crash diagnostics without leaking original file names
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Keep @Keep annotated symbols
+-keep class androidx.annotation.Keep
+-keep @androidx.annotation.Keep class * { *; }
+
+# Keep domain & Firestore serialized data models cleanly
+-keep class com.example.data.model.** { *; }
+-keepclassmembers class com.example.data.model.** {
+    public *;
+    <fields>;
+}
+
+# Keep Credential Manager & Google Sign-In classes
+-keep class androidx.credentials.** { *; }
+-keep class com.google.android.libraries.identity.googleid.** { *; }
+
+# Keep Firebase & Firestore serialization internals
+-keepattributes Signature,InnerClasses,EnclosingMethod
+-keepclassmembers class * {
+    @com.google.firebase.firestore.PropertyName <fields>;
+    @com.google.firebase.firestore.PropertyName <methods>;
+    @com.google.firebase.firestore.DocumentId <fields>;
+    @com.google.firebase.firestore.ServerTimestamp <fields>;
+}
+
+# Keep ZXing QR code writer
+-keep class com.google.zxing.** { *; }
+-dontwarn com.google.zxing.**
+-dontwarn java.awt.**
+-dontwarn javax.naming.**

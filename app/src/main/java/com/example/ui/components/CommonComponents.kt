@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.AlertDialog
@@ -60,6 +61,7 @@ import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
@@ -137,15 +139,22 @@ fun DebelsLogoBadge(
     size: Dp = 36.dp,
     modifier: Modifier = Modifier
 ) {
-    Image(
-        painter = painterResource(id = R.drawable.debels_logo_mark),
-        contentDescription = "Debels ICT Solutions emblem",
-        contentScale = ContentScale.Crop,
+    Surface(
+        color = Color(0xFF0B1723),
+        shape = CircleShape,
         modifier = modifier
             .size(size)
-            .clip(CircleShape)
             .border(1.5.dp, Color(0xFF38BDF8).copy(alpha = 0.7f), CircleShape)
-    )
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.debels_logo_mark),
+            contentDescription = "Debels ICT Solutions emblem",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(3.dp)
+        )
+    }
 }
 
 data class StudentShowcaseHighlight(
@@ -937,46 +946,143 @@ fun ReceiptPreviewDialog(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun UpdateAvailableDialog(
     releaseInfo: com.example.util.ReleaseInfo,
+    currentVersionName: String = com.example.BuildConfig.VERSION_NAME,
+    isDownloading: Boolean = false,
+    downloadProgress: Float = 0f,
+    statusMessage: String? = null,
+    isError: Boolean = false,
+    needsInstallPermission: Boolean = false,
     onDismiss: () -> Unit,
+    onSkipVersion: () -> Unit = onDismiss,
+    onOpenSettingsForInstall: () -> Unit = {},
+    onOpenInBrowser: () -> Unit = {},
     onUpdateClick: () -> Unit
 ) {
+    val sizeMbText = remember(releaseInfo.assetSizeBytes) {
+        if (releaseInfo.assetSizeBytes > 0L) {
+            String.format(java.util.Locale.US, "%.1f MB APK", releaseInfo.assetSizeBytes / (1024f * 1024f))
+        } else {
+            "Verified Release"
+        }
+    }
+
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isDownloading) onDismiss() },
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Cloud, contentDescription = null, tint = ElectricBlue)
+                Icon(Icons.Default.SystemUpdate, contentDescription = "App update icon", tint = ElectricBlue)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("New Update v${releaseInfo.versionName} Available!")
+                Text("App Update v${releaseInfo.versionName}")
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("A newer version of Debels Tech Academy is ready on GitHub. Update now to access the latest courses, labs, and features.")
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    StatusBadge("v$currentVersionName → v${releaseInfo.versionName}", EmeraldVerified)
+                    StatusBadge(sizeMbText, ElectricBlue)
+                }
+
+                Text(
+                    text = "A newer release of Debels Tech Academy is ready from GitHub Releases. Package integrity and application ID are verified automatically before installation.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(8.dp)
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = releaseInfo.releaseNotes.replace("\\n", "\n"),
                         style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(10.dp)
+                        modifier = Modifier.padding(12.dp)
                     )
+                }
+
+                if (isDownloading) {
+                    val pct = (downloadProgress * 100).toInt().coerceIn(0, 100)
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        androidx.compose.material3.LinearProgressIndicator(
+                            progress = { downloadProgress.coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape)
+                        )
+                        Text(
+                            text = "Downloading & verifying update... $pct%",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = ElectricBlue
+                        )
+                    }
+                }
+
+                if (!statusMessage.isNullOrBlank()) {
+                    Text(
+                        text = statusMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isError) CrimsonAlert else EmeraldVerified
+                    )
+                }
+
+                if (needsInstallPermission) {
+                    OutlinedButton(
+                        onClick = onOpenSettingsForInstall,
+                        modifier = Modifier.fillMaxWidth().testTag("grant_install_permission_button")
+                    ) {
+                        Text("Allow App Installs in Settings")
+                    }
+                }
+
+                TextButton(
+                    onClick = onOpenInBrowser,
+                    enabled = !isDownloading,
+                    modifier = Modifier.align(Alignment.End).testTag("open_github_release_button")
+                ) {
+                    Text("Open Release in Browser")
                 }
             }
         },
         confirmButton = {
-            Button(onClick = onUpdateClick) {
-                Text("Download & Install Update")
+            Button(
+                onClick = onUpdateClick,
+                enabled = !isDownloading,
+                modifier = Modifier.testTag("download_install_update_button")
+            ) {
+                Text(
+                    if (isDownloading) "Downloading..."
+                    else if (releaseInfo.isDirectApk) "Download & Install"
+                    else "Get Update"
+                )
             }
         },
         dismissButton = {
-            OutlinedButton(onClick = onDismiss) {
-                Text("Later")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TextButton(
+                    onClick = onSkipVersion,
+                    enabled = !isDownloading,
+                    modifier = Modifier.testTag("skip_update_version_button")
+                ) {
+                    Text("Skip")
+                }
+                OutlinedButton(
+                    onClick = onDismiss,
+                    enabled = !isDownloading,
+                    modifier = Modifier.testTag("dismiss_update_dialog_button")
+                ) {
+                    Text("Later")
+                }
             }
         }
     )
 }
+
 

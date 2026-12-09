@@ -7,6 +7,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
@@ -18,6 +19,9 @@ import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import java.io.File
 import java.io.FileOutputStream
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 object QrAndPdfGenerator {
 
@@ -30,7 +34,7 @@ object QrAndPdfGenerator {
         val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
         for (x in 0 until sizePx) {
             for (y in 0 until sizePx) {
-                bitmap.setPixel(x, y, if (matrix[x, y]) Color.parseColor("#0B1D3A") else Color.WHITE)
+                bitmap.setPixel(x, y, if (matrix[x, y]) Color.parseColor("#0A192F") else Color.WHITE)
             }
         }
         return bitmap
@@ -38,144 +42,270 @@ object QrAndPdfGenerator {
 
     fun generateCertificatePdf(context: Context, cert: CertificateRecord): File {
         val document = PdfDocument()
-        // Landscape A4-like proportion (842 x 595 pt)
+        // Landscape A4 proportion (842 x 595 pt)
         val pageInfo = PdfDocument.PageInfo.Builder(842, 595, 1).create()
         val page = document.startPage(pageInfo)
         val canvas: Canvas = page.canvas
 
-        // Background
-        canvas.drawColor(Color.WHITE)
+        val centerX = 421f
+        val navyDark = Color.parseColor("#0A192F")
+        val navyRich = Color.parseColor("#132D54")
+        val burnishedGold = Color.parseColor("#B8860B")
+        val brightGold = Color.parseColor("#D4AF37")
+        val crimsonSeal = Color.parseColor("#7F1D1D")
+        val slateText = Color.parseColor("#334155")
 
-        // Outer Navy Border
-        val navyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#0B1D3A")
-            style = Paint.Style.STROKE
-            strokeWidth = 10f
-        }
-        canvas.drawRect(24f, 24f, 818f, 571f, navyPaint)
+        // 1. Warm Ivory Parchment Base
+        canvas.drawColor(Color.parseColor("#FCF8EE"))
 
-        // Inner Electric Blue & Gold Accent Border
-        val bluePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#2563EB")
-            style = Paint.Style.STROKE
-            strokeWidth = 2.5f
-        }
-        canvas.drawRect(36f, 36f, 806f, 559f, bluePaint)
-
-        // Top Navy Banner
-        val headerFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#0B1723")
+        // Subtle inner parchment warm tint rectangle
+        val innerParchmentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#FAF4E4")
             style = Paint.Style.FILL
         }
-        canvas.drawRect(36f, 36f, 806f, 128f, headerFill)
+        canvas.drawRect(48f, 48f, 794f, 547f, innerParchmentPaint)
 
-        // Official Debels ICT Solutions Logo Mark in top-left of certificate banner
-        runCatching {
-            BitmapFactory.decodeResource(context.resources, R.drawable.debels_logo_mark)
-        }.getOrNull()?.let { logoBitmap ->
-            canvas.drawBitmap(logoBitmap, null, RectF(54f, 48f, 122f, 116f), null)
-        }
-
-        val orgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textSize = 22f
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-            textAlign = Paint.Align.CENTER
-        }
-        canvas.drawText("DEBELS TECH ACADEMY", 421f, 78f, orgPaint)
-
-        val subOrgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#93C5FD")
-            textSize = 12f
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
-            textAlign = Paint.Align.CENTER
-        }
-        canvas.drawText("${cert.organizationName} • Learn Technology. Build Skills. Earn Recognition.", 421f, 104f, subOrgPaint)
-
-        // Certificate Title
-        val certTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#7C3AED")
-            textSize = 14f
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-            textAlign = Paint.Align.CENTER
-        }
-        canvas.drawText("CERTIFICATE OF ${cert.certificateLevel} ACHIEVEMENT", 421f, 174f, certTitlePaint)
-
-        val certifyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#475569")
-            textSize = 14f
-            textAlign = Paint.Align.CENTER
-        }
-        canvas.drawText("This is to certify that", 421f, 206f, certifyPaint)
-
-        // Student Full Name
-        val namePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#0B1D3A")
-            textSize = 32f
+        // Subtle diagonal guilloche watermark lines across parchment
+        val watermarkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(12, 10, 25, 47)
+            textSize = 18f
             typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText(cert.studentName, 421f, 254f, namePaint)
-
-        // Divider under name
-        val goldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#D97706")
-            strokeWidth = 2f
+        canvas.save()
+        canvas.rotate(-22f, centerX, 297f)
+        for (wy in 80..620 step 92) {
+            canvas.drawText("DEBELS TECH ACADEMY  •  ACADEMIC SENATE  •  OFFICIAL DIPLOMA", centerX, wy.toFloat(), watermarkPaint)
         }
-        canvas.drawLine(210f, 270f, 632f, 270f, goldPaint)
+        canvas.restore()
 
-        // Course & Academy
-        canvas.drawText("has successfully completed all coursework, practical labs, and examinations for", 421f, 304f, certifyPaint)
+        // 2. Layered University Diplomatic Borders
+        val outerNavyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = navyDark
+            style = Paint.Style.STROKE
+            strokeWidth = 9f
+        }
+        canvas.drawRect(20f, 20f, 822f, 575f, outerNavyPaint)
+
+        val outerGoldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = burnishedGold
+            style = Paint.Style.STROKE
+            strokeWidth = 2.8f
+        }
+        canvas.drawRect(31f, 31f, 811f, 564f, outerGoldPaint)
+
+        val innerNavyHairline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = navyDark
+            style = Paint.Style.STROKE
+            strokeWidth = 1.2f
+        }
+        canvas.drawRect(39f, 39f, 803f, 556f, innerNavyHairline)
+
+        val innerGoldHairline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = brightGold
+            style = Paint.Style.STROKE
+            strokeWidth = 1.2f
+        }
+        canvas.drawRect(45f, 45f, 797f, 550f, innerGoldHairline)
+
+        // Corner ornamental filigree rosettes
+        drawCornerFiligree(canvas, 45f, 45f, 1f, 1f, navyDark, burnishedGold)
+        drawCornerFiligree(canvas, 797f, 45f, -1f, 1f, navyDark, burnishedGold)
+        drawCornerFiligree(canvas, 45f, 550f, 1f, -1f, navyDark, burnishedGold)
+        drawCornerFiligree(canvas, 797f, 550f, -1f, -1f, navyDark, burnishedGold)
+
+        // 3. Top Crest Medallion + Flanking Gold Ornamental Rules
+        val rulePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = burnishedGold
+            strokeWidth = 1.6f
+        }
+        canvas.drawLine(145f, 86f, 368f, 86f, rulePaint)
+        canvas.drawLine(474f, 86f, 697f, 86f, rulePaint)
+        canvas.drawLine(175f, 91f, 368f, 91f, innerGoldHairline)
+        canvas.drawLine(474f, 91f, 667f, 91f, innerGoldHairline)
+
+        val crestBackdropPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0B1723")
+            style = Paint.Style.FILL
+        }
+        canvas.drawCircle(centerX, 86f, 33f, crestBackdropPaint)
+        canvas.drawCircle(centerX, 86f, 34f, outerGoldPaint)
+
+        runCatching {
+            BitmapFactory.decodeResource(context.resources, R.drawable.debels_logo_mark)
+        }.getOrNull()?.let { logoBitmap ->
+            canvas.drawBitmap(logoBitmap, null, RectF(centerX - 27f, 59f, centerX + 27f, 113f), null)
+        }
+
+        // 4. Institutional Typography
+        val universityTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = navyDark
+            textSize = 21f
+            letterSpacing = 0.16f
+            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText("DEBELS TECH ACADEMY", centerX, 146f, universityTitlePaint)
+
+        val senatePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#8B6508")
+            textSize = 9.5f
+            letterSpacing = 0.15f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText("${cert.organizationName.uppercase()}  •  ACADEMIC SENATE & EXAMINATION BOARD", centerX, 165f, senatePaint)
+
+        val degreeBannerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = crimsonSeal
+            textSize = 12.5f
+            letterSpacing = 0.14f
+            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText("CONFERMENT OF ${cert.certificateLevel} ACADEMIC DIPLOMA", centerX, 196f, degreeBannerPaint)
+
+        val italicCitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = slateText
+            textSize = 12f
+            typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText("Upon the recommendation of the Faculty and by authority of the Academic Senate, be it known that", centerX, 224f, italicCitePaint)
+
+        // 5. Recipient Name + Tapered Gold Rule
+        val namePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = navyDark
+            textSize = 33f
+            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD_ITALIC)
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(cert.studentName, centerX, 272f, namePaint)
+
+        canvas.drawLine(205f, 286f, 637f, 286f, outerGoldPaint)
+        canvas.drawCircle(centerX, 286f, 3.2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = crimsonSeal
+            style = Paint.Style.FILL
+        })
+
+        // 6. Citation & Program Details
+        canvas.drawText(
+            "having completed all prescribed coursework, practical laboratory units, and rigorous examinations, is conferred this credential in",
+            centerX,
+            316f,
+            italicCitePaint
+        )
 
         val coursePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#2563EB")
-            textSize = 21f
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            color = navyRich
+            textSize = 20f
+            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText(cert.courseName, 421f, 340f, coursePaint)
+        canvas.drawText(cert.courseName, centerX, 350f, coursePaint)
 
-        val academyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#334155")
-            textSize = 14f
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        val schoolPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#78350F")
+            textSize = 12f
+            letterSpacing = 0.06f
+            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText("Academy: ${cert.academyName}", 421f, 370f, academyPaint)
+        canvas.drawText("Faculty & School of ${cert.academyName}   •   Honours Tier: ${cert.certificateLevel}", centerX, 374f, schoolPaint)
 
-        // Status Stamp
-        val statusPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (cert.status == "VALID") Color.parseColor("#059669") else Color.parseColor("#DC2626")
-            textSize = 13f
+        val statusColor = if (cert.status == "VALID") Color.parseColor("#065F46") else Color.parseColor("#991B1B")
+        val registryPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = statusColor
+            textSize = 9.5f
+            letterSpacing = 0.08f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText("STATUS: ${cert.status}  |  CERT NO: ${cert.certificateNumber}", 421f, 405f, statusPaint)
+        canvas.drawText(
+            "REGISTRY NO: ${cert.certificateNumber}   |   CONFERRED: ${cert.issuedDateText}   |   STATUS: ${cert.status}",
+            centerX,
+            402f,
+            registryPaint
+        )
 
-        // Signature Block (Left)
+        // 7. Signatures (Left & Center-Right), Embossed Academic Wax Seal (Center), Framed QR (Far Right)
         val sigLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#0F172A")
-            strokeWidth = 1.5f
+            color = navyDark
+            strokeWidth = 1.2f
         }
-        canvas.drawLine(80f, 495f, 260f, 495f, sigLinePaint)
-        val sigTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#0F172A")
-            textSize = 12f
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        val flourishPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#1E3A8A")
+            style = Paint.Style.STROKE
+            strokeWidth = 1.7f
+            strokeCap = Paint.Cap.ROUND
         }
-        canvas.drawText("Director of Academics", 80f, 514f, sigTextPaint)
-        val metaTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#64748B")
-            textSize = 10f
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+        val sigNamePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = navyDark
+            textSize = 11f
+            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
         }
-        canvas.drawText("Issued: ${cert.issuedDateText}", 80f, 532f, metaTextPaint)
-        canvas.drawText("Verify: ${verificationUrlFor(cert.verificationCode)}", 80f, 546f, metaTextPaint)
+        val sigRolePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = slateText
+            textSize = 9f
+            typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
+            textAlign = Paint.Align.CENTER
+        }
 
-        // QR Code (Right)
-        val qrBitmap = generateQrBitmap(verificationUrlFor(cert.verificationCode), 110)
-        canvas.drawBitmap(qrBitmap, null, RectF(676f, 428f, 786f, 538f), null)
-        canvas.drawText("Scan to Verify", 696f, 550f, metaTextPaint)
+        // Left Signature: Academic Director
+        val leftSigCenterX = 165f
+        val leftFlourish = Path().apply {
+            moveTo(106f, 474f)
+            cubicTo(126f, 446f, 145f, 488f, 168f, 458f)
+            cubicTo(186f, 444f, 198f, 476f, 224f, 464f)
+        }
+        canvas.drawPath(leftFlourish, flourishPaint)
+        canvas.drawLine(82f, 484f, 248f, 484f, sigLinePaint)
+        canvas.drawText("Engr. Destiny Abels", leftSigCenterX, 500f, sigNamePaint)
+        canvas.drawText("Director of Academic Affairs", leftSigCenterX, 514f, sigRolePaint)
+
+        // Center Embossed Academic Wax Seal
+        drawUniversityWaxSeal(canvas, 355f, 478f, burnishedGold, brightGold, crimsonSeal)
+
+        // Right-Center Signature: Chief Registrar
+        val rightSigCenterX = 540f
+        val rightFlourish = Path().apply {
+            moveTo(482f, 472f)
+            cubicTo(504f, 450f, 520f, 484f, 542f, 456f)
+            cubicTo(562f, 446f, 576f, 476f, 598f, 465f)
+        }
+        canvas.drawPath(rightFlourish, flourishPaint)
+        canvas.drawLine(457f, 484f, 623f, 484f, sigLinePaint)
+        canvas.drawText("Office of the Registrar", rightSigCenterX, 500f, sigNamePaint)
+        canvas.drawText("Chief Examination Officer", rightSigCenterX, 514f, sigRolePaint)
+
+        // Far-Right Framed QR Code Verification Box
+        val qrBox = RectF(676f, 424f, 774f, 522f)
+        val qrCardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.FILL
+        }
+        canvas.drawRect(qrBox, qrCardPaint)
+        canvas.drawRect(qrBox, outerGoldPaint)
+        val qrBitmap = generateQrBitmap(verificationUrlFor(cert.verificationCode), 160)
+        canvas.drawBitmap(qrBitmap, null, RectF(681f, 429f, 769f, 517f), null)
+
+        val verifyFootPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = slateText
+            textSize = 8.5f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText("SCAN TO VERIFY", 725f, 535f, verifyFootPaint)
+
+        // Subtle verification URL bottom-left
+        val urlFootPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = slateText
+            textSize = 8.5f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+            textAlign = Paint.Align.LEFT
+        }
+        canvas.drawText("Verify Authenticity: ${verificationUrlFor(cert.verificationCode)}", 64f, 540f, urlFootPaint)
 
         document.finishPage(page)
 
@@ -185,6 +315,112 @@ object QrAndPdfGenerator {
         FileOutputStream(file).use { document.writeTo(it) }
         document.close()
         return file
+    }
+
+    private fun drawCornerFiligree(
+        canvas: Canvas,
+        cx: Float,
+        cy: Float,
+        dirX: Float,
+        dirY: Float,
+        navyColor: Int,
+        goldColor: Int
+    ) {
+        val goldStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = goldColor
+            style = Paint.Style.STROKE
+            strokeWidth = 1.6f
+        }
+        val navyFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = navyColor
+            style = Paint.Style.FILL
+        }
+        val goldFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = goldColor
+            style = Paint.Style.FILL
+        }
+        val rx = cx + dirX * 14f
+        val ry = cy + dirY * 14f
+        canvas.drawCircle(rx, ry, 10f, goldStroke)
+        canvas.drawCircle(rx, ry, 5f, navyFill)
+        canvas.drawCircle(rx, ry, 2.2f, goldFill)
+        canvas.drawLine(cx, cy + dirY * 28f, cx + dirX * 28f, cy, goldStroke)
+    }
+
+    private fun drawUniversityWaxSeal(
+        canvas: Canvas,
+        cx: Float,
+        cy: Float,
+        burnishedGold: Int,
+        brightGold: Int,
+        crimson: Int
+    ) {
+        // Two velvet ribbon tails descending behind the seal
+        val ribbonPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = crimson
+            style = Paint.Style.FILL
+        }
+        val leftRibbon = Path().apply {
+            moveTo(cx - 18f, cy + 14f)
+            lineTo(cx - 32f, cy + 56f)
+            lineTo(cx - 18f, cy + 48f)
+            lineTo(cx - 6f, cy + 58f)
+            lineTo(cx - 2f, cy + 16f)
+            close()
+        }
+        val rightRibbon = Path().apply {
+            moveTo(cx + 2f, cy + 16f)
+            lineTo(cx + 6f, cy + 58f)
+            lineTo(cx + 18f, cy + 48f)
+            lineTo(cx + 32f, cy + 56f)
+            lineTo(cx + 18f, cy + 14f)
+            close()
+        }
+        canvas.drawPath(leftRibbon, ribbonPaint)
+        canvas.drawPath(rightRibbon, ribbonPaint)
+
+        // 24-point scalloped gold seal perimeter
+        val points = 24
+        val outerR = 36f
+        val innerR = 31.5f
+        val sealPath = Path()
+        for (i in 0 until points * 2) {
+            val angle = (i * PI / points)
+            val r = if (i % 2 == 0) outerR else innerR
+            val px = cx + (r * cos(angle)).toFloat()
+            val py = cy + (r * sin(angle)).toFloat()
+            if (i == 0) sealPath.moveTo(px, py) else sealPath.lineTo(px, py)
+        }
+        sealPath.close()
+
+        canvas.drawPath(sealPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = burnishedGold
+            style = Paint.Style.FILL
+        })
+        canvas.drawCircle(cx, cy, 27f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = brightGold
+            style = Paint.Style.STROKE
+            strokeWidth = 2f
+        })
+        canvas.drawCircle(cx, cy, 23f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = crimson
+            style = Paint.Style.FILL
+        })
+        canvas.drawCircle(cx, cy, 19f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#FDE68A")
+            style = Paint.Style.STROKE
+            strokeWidth = 1f
+        })
+
+        val sealTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#FEF3C7")
+            textSize = 7.5f
+            letterSpacing = 0.08f
+            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText("DEBELS", cx, cy - 2f, sealTextPaint)
+        canvas.drawText("SENATE", cx, cy + 8f, sealTextPaint)
     }
 
     fun shareCertificatePdf(context: Context, cert: CertificateRecord) {
@@ -197,13 +433,13 @@ object QrAndPdfGenerator {
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "application/pdf"
             putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, "Debels Tech Academy Certificate - ${cert.certificateNumber}")
+            putExtra(Intent.EXTRA_SUBJECT, "Debels Tech Academy Diploma - ${cert.certificateNumber}")
             putExtra(
                 Intent.EXTRA_TEXT,
-                "Verify ${cert.studentName}'s certificate (${cert.certificateNumber}): ${verificationUrlFor(cert.verificationCode)}"
+                "Verify ${cert.studentName}'s university-grade diploma (${cert.certificateNumber}): ${verificationUrlFor(cert.verificationCode)}"
             )
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(intent, "Download or Share Certificate PDF"))
+        context.startActivity(Intent.createChooser(intent, "Download or Share Official Diploma PDF"))
     }
 }

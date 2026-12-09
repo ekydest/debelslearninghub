@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.1.1 — Transparent Brand Logo Overhaul, Single-Admin Lock, Auto-Updater, University Diploma & Security Hardening
+
+### What's New
+- **Unified Transparent Logo & Adaptive Launcher Icons:** Replaced splash screen artwork, top app bar emblems, certificate seals, and all home screen adaptive/round/legacy launcher icons with the clean transparent-background Debels ICT Solutions emblem.
+- **Strict Single-Admin Role Isolation:** Locked Admin Backend access exclusively to `debelstutorials@gmail.com`. All other registrations and logins route directly to the Student Portal (`Explore` + `My LMS`) backed by shared curriculum content.
+- **Admin Study Notes & Video Lesson Studio:** Added Admin creation, editing, and device video upload (`PickVisualMedia`) + video URL linking for course lessons synced directly to students, with embedded native video playback inside Student lessons.
+- **Study-Material Exam Builder:** Enabled Admin exam configuration and manual question authoring (MCQ, True/False, Short Answer) directly alongside uploaded unit study materials instead of forced auto-generated questions.
+- **Live Practical Labs (10 Activities Per Unit) & Lab Planner:** Every study unit now automatically delivers 10 progressive live practical activities with animated unit completion progress bars, plus a dedicated Admin Lab Planner to customize or plan unit steps live.
+- **Automatic In-App GitHub Updater:** Automatically checks GitHub Releases on launch and foreground resume (plus a manual top-bar updater icon), downloads verified `.apk` packages directly with live progress, checks package ID & non-downgrade version codes, and launches installation via `FileProvider`.
+- **University Degree Certificate & Fullscreen Diploma Viewer:** Redesigned exported PDFs and Student certificate cards into parchment university degree diplomas with layered navy-and-gold borders, corner rosettes, centered Debels crest, scalloped gold-and-crimson embossed academic wax seal, dual academic signatures, and framed QR verification.
+- **Multi-Layer App Security Hardening:** Upgraded credential hashing to PBKDF2WithHmacSHA256 (100,000 rounds), sealed local auth & LMS vaults with Android Keystore AES-256-GCM + HMAC integrity verification, disabled cleartext HTTP (`usesCleartextTraffic="false"`), disabled backups (`allowBackup="false"`), enabled R8 code obfuscation & resource shrinking, and added an Admin Security & Anti-Tamper Shield card.
+
 ## v1.1.0 — Complete Auth Reliability, Super Admin Controls, Interactive LMS & Receipt Upload
 
 ### What's New

@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
@@ -55,9 +56,14 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.security.AppSecurityHardening
 import com.example.data.model.Academy
+import com.example.data.model.Course
+import com.example.data.model.CourseLesson
+import com.example.data.model.ExamQuestion
 import com.example.data.model.PaymentRecord
 import com.example.data.model.PricingPlan
 import com.example.data.model.UserProfile
@@ -73,10 +79,14 @@ import com.example.ui.theme.EmeraldVerified
 import com.example.ui.theme.SubtlePurple
 import com.example.ui.viewmodel.AcademyDashboardState
 import com.example.util.ReceiptImageHelper
+import kotlinx.coroutines.flow.Flow
 
 private enum class AdminModule(val label: String) {
     OVERVIEW("Overview"),
-    USERS("Users & Roles"),
+    LESSONS("Notes & Videos"),
+    EXAMS("Exam Builder"),
+    LAB_PLANNER("Lab Planner"),
+    USERS("Students & Admin"),
     ACADEMIES("Academies & Courses"),
     CERTIFICATES("Certificates"),
     FINANCE("Finance & Receipts"),
@@ -87,6 +97,7 @@ private enum class AdminModule(val label: String) {
 @Composable
 fun SuperAdminPortalScreen(
     state: AcademyDashboardState,
+    observeQuestionsForExam: (String) -> Flow<List<ExamQuestion>>,
     onSeedCatalog: () -> Unit,
     onChangeAdminPassword: (
         currentPassword: String,
@@ -97,6 +108,11 @@ fun SuperAdminPortalScreen(
     onUpdateUserRole: (UserProfile, String, String) -> Unit,
     onCreateAcademy: (String, String, String, String) -> Unit,
     onCreateCourse: (Academy, String, String, String, Long, Long, String) -> Unit,
+    onSaveLesson: (String, String?, String, String, String, String, String, String, String, Long) -> Unit,
+    onSaveExamSettings: (String, String, Long, Long, Long, Boolean) -> Unit,
+    onSaveExamQuestion: (String, String, String?, String, String, List<String>, Long, String, Long) -> Unit,
+    onDeleteExamQuestion: (String, String) -> Unit,
+    onPlanUnitLabActivity: (Course, CourseLesson, Long, String, String, String, String) -> Unit,
     onUpdateCertStatus: (String, String, String) -> Unit,
     onUpdatePricing: (PricingPlan, Long) -> Unit,
     onReviewBankPayment: (PaymentRecord, String, Boolean, String) -> Unit,
@@ -123,6 +139,15 @@ fun SuperAdminPortalScreen(
 
             when (activeModule) {
                 AdminModule.OVERVIEW -> AdminOverviewTab(state, isNarrow, onSeedCatalog, onChangeAdminPassword)
+                AdminModule.LESSONS -> AdminCurriculumLessonsTab(state, onSaveLesson)
+                AdminModule.EXAMS -> AdminExamBuilderTab(
+                    state = state,
+                    observeQuestionsForExam = observeQuestionsForExam,
+                    onSaveExamSettings = onSaveExamSettings,
+                    onSaveExamQuestion = onSaveExamQuestion,
+                    onDeleteExamQuestion = onDeleteExamQuestion
+                )
+                AdminModule.LAB_PLANNER -> AdminLabPlannerTab(state, onPlanUnitLabActivity)
                 AdminModule.USERS -> AdminUsersTab(state, onUpdateUserRole)
                 AdminModule.ACADEMIES -> AdminAcademiesCoursesTab(state, onCreateAcademy, onCreateCourse)
                 AdminModule.CERTIFICATES -> AdminCertificatesTab(state, onUpdateCertStatus)
@@ -285,6 +310,57 @@ private fun AdminOverviewTab(
                 }
             }
         }
+        item {
+            val context = LocalContext.current
+            val posture = remember(context) { AppSecurityHardening.inspectRuntimeIntegrity(context) }
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier.fillMaxWidth().testTag("admin_security_posture_card")
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(
+                                Icons.Default.VerifiedUser,
+                                contentDescription = "Security Shield",
+                                tint = if (posture.isIntegrityHealthy) EmeraldVerified else AcademicGold
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("App Security & Anti-Tamper Shield", style = MaterialTheme.typography.titleMedium)
+                        }
+                        StatusBadge(
+                            text = if (posture.isIntegrityHealthy) "HARDENED" else "ALERT",
+                            color = if (posture.isIntegrityHealthy) EmeraldVerified else AcademicGold
+                        )
+                    }
+                    posture.activeProtections.forEach { itemText ->
+                        Text(
+                            text = "✓ $itemText",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text(
+                        text = "APK Cert SHA-256: ${posture.signatureSha256.take(35)}...",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (posture.warnings.isNotEmpty()) {
+                        posture.warnings.forEach { warn ->
+                            Text(
+                                text = "• $warn",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = AcademicGold
+                            )
+                        }
+                    }
+                }
+            }
+        }
         item { Text("Recent Contact Inquiries (${state.adminMessages.size})", style = MaterialTheme.typography.titleLarge) }
         items(state.adminMessages.take(5), key = { it.id.ifBlank { it.subject } }) { msg ->
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
@@ -318,8 +394,19 @@ private fun AdminUsersTab(
     onUpdateUserRole: (UserProfile, String, String) -> Unit
 ) {
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { Text("User & Role Management", style = MaterialTheme.typography.headlineMedium) }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Students & Single-Admin Governance", style = MaterialTheme.typography.headlineMedium)
+                Text(
+                    "Only debelstutorials@gmail.com holds Super Admin access. All other registered learners stay on the Student Portal.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
         items(state.adminUsers, key = { it.userId }) { u ->
+            val isOfficialAdmin = u.email.equals("debelstutorials@gmail.com", ignoreCase = true)
+            val displayRole = if (isOfficialAdmin) UserRole.SUPER_ADMIN.name else UserRole.STUDENT.name
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -327,25 +414,15 @@ private fun AdminUsersTab(
                             Text(u.fullName, style = MaterialTheme.typography.titleMedium)
                             Text("${u.email} • ${u.country}", style = MaterialTheme.typography.bodySmall)
                         }
-                        StatusBadge("${u.role} / ${u.accountStatus}", if (u.accountStatus == "ACTIVE") EmeraldVerified else CrimsonAlert)
+                        StatusBadge("$displayRole / ${u.accountStatus}", if (u.accountStatus == "ACTIVE") EmeraldVerified else CrimsonAlert)
                     }
-                    if (state.role == UserRole.SUPER_ADMIN) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            listOf("STUDENT", "INSTRUCTOR", "ADMIN").forEach { r ->
-                                OutlinedButton(onClick = { onUpdateUserRole(u, r, u.accountStatus) }) {
-                                    Text(r)
-                                }
+                    if (!isOfficialAdmin && state.role == UserRole.SUPER_ADMIN) {
+                        OutlinedButton(
+                            onClick = {
+                                val nextStatus = if (u.accountStatus == "ACTIVE") "SUSPENDED" else "ACTIVE"
+                                onUpdateUserRole(u, UserRole.STUDENT.name, nextStatus)
                             }
-                            OutlinedButton(
-                                onClick = {
-                                    val nextStatus = if (u.accountStatus == "ACTIVE") "SUSPENDED" else "ACTIVE"
-                                    onUpdateUserRole(u, u.role, nextStatus)
-                                }
-                            ) { Text(if (u.accountStatus == "ACTIVE") "Suspend" else "Activate") }
-                        }
+                        ) { Text(if (u.accountStatus == "ACTIVE") "Suspend Student" else "Activate Student") }
                     }
                 }
             }
@@ -363,6 +440,14 @@ private fun AdminAcademiesCoursesTab(
     var acadTitle by remember { mutableStateOf("") }
     var acadDesc by remember { mutableStateOf("") }
     var acadTopics by remember { mutableStateOf("") }
+
+    var selectedAcademyId by remember(state.academies) { mutableStateOf(state.academies.firstOrNull()?.id.orEmpty()) }
+    var courseTitle by remember { mutableStateOf("") }
+    var courseSummary by remember { mutableStateOf("") }
+    var courseLevel by remember { mutableStateOf("BEGINNER") }
+    var courseTier by remember { mutableStateOf("STANDARD") }
+    var courseHours by remember { mutableStateOf("18") }
+    var coursePrice by remember { mutableStateOf("0") }
 
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
@@ -389,6 +474,62 @@ private fun AdminAcademiesCoursesTab(
                         Icon(Icons.Default.Add, contentDescription = null)
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Create Academy")
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Publish New Course", style = MaterialTheme.typography.titleLarge)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(state.academies, key = { it.id }) { a ->
+                            FilterChip(
+                                selected = selectedAcademyId == a.id,
+                                onClick = { selectedAcademyId = a.id },
+                                label = { Text("${a.code}: ${a.title.take(18)}") }
+                            )
+                        }
+                    }
+                    OutlinedTextField(value = courseTitle, onValueChange = { courseTitle = it }, label = { Text("Course Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = courseSummary, onValueChange = { courseSummary = it }, label = { Text("Course Summary") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(listOf("BEGINNER", "INTERMEDIATE", "ADVANCED", "PROFESSIONAL")) { lvl ->
+                            FilterChip(selected = courseLevel == lvl, onClick = { courseLevel = lvl }, label = { Text(lvl) })
+                        }
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(listOf("STANDARD", "PREMIUM", "PROFESSIONAL")) { t ->
+                            FilterChip(selected = courseTier == t, onClick = { courseTier = t }, label = { Text(t) })
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = courseHours, onValueChange = { courseHours = it.filter { ch -> ch.isDigit() } }, label = { Text("Hours") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = coursePrice, onValueChange = { coursePrice = it.filter { ch -> ch.isDigit() } }, label = { Text("Tuition (NGN)") }, singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                    Button(
+                        onClick = {
+                            val targetAcademy = state.academies.firstOrNull { it.id == selectedAcademyId } ?: state.academies.firstOrNull()
+                            if (targetAcademy != null && courseTitle.isNotBlank() && courseSummary.isNotBlank()) {
+                                onCreateCourse(
+                                    targetAcademy,
+                                    courseTitle,
+                                    courseSummary,
+                                    courseLevel,
+                                    courseHours.toLongOrNull() ?: 12L,
+                                    coursePrice.toLongOrNull() ?: 0L,
+                                    courseTier
+                                )
+                                courseTitle = ""
+                                courseSummary = ""
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("create_course_button")
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Publish Course")
                     }
                 }
             }

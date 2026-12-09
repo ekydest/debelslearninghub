@@ -1,4 +1,4 @@
-name: Release v1.1.0 APK
+name: Release v1.1.1 APK
 
 on:
   push:
@@ -10,9 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release tag to publish (e.g., v1.1.0)'
+        description: 'Release tag to publish (e.g., v1.1.1)'
         required: true
-        default: 'v1.1.0'
+        default: 'v1.1.1'
 
 permissions:
   contents: write
@@ -88,7 +88,7 @@ jobs:
             TAG="${GITHUB_REF_NAME}"
           else
             VER="$(grep -oE 'versionName\s*=\s*"[^"]+"' app/build.gradle.kts | head -n 1 | cut -d'"' -f2)"
-            TAG="v${VER:-1.1.0}"
+            TAG="v${VER:-1.1.1}"
           fi
           TAG="$(printf '%s' "$TAG" | tr -d '[:space:]')"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"

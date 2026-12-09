@@ -152,6 +152,25 @@ data class PracticalLab(
 
 @Keep
 @IgnoreExtraProperties
+data class UnitLabActivity(
+    @DocumentId val id: String = "",
+    val courseId: String = "",
+    val unitId: String = "",
+    val unitTitle: String = "",
+    val activityNumber: Long = 1L,
+    val title: String = "",
+    val instruction: String = "",
+    val starterPrompt: String = "",
+    val expectedKeyword: String = "",
+    val domain: String = "PROGRAMMING",
+    val adminPlanned: Boolean = false,
+    val published: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
 data class Examination(
     @DocumentId val id: String = "",
     val courseId: String = "",

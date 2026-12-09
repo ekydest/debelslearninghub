@@ -8,18 +8,22 @@ import com.example.data.model.CertificateRecord
 import com.example.data.model.CmsContent
 import com.example.data.model.ContactMessage
 import com.example.data.model.Course
+import com.example.data.model.CourseLesson
 import com.example.data.model.Enrollment
 import com.example.data.model.ExamAttempt
+import com.example.data.model.ExamQuestion
 import com.example.data.model.Examination
 import com.example.data.model.LabSubmission
 import com.example.data.model.LessonProgress
 import com.example.data.model.NotificationItem
 import com.example.data.model.PaymentRecord
 import com.example.data.model.PricingPlan
+import com.example.data.model.UnitLabActivity
 import com.example.data.model.UserProfile
 import com.example.data.model.UserRole
 import com.example.data.remote.BankPaymentConfig
 import com.example.data.seed.DefaultCatalog
+import com.example.security.AppSecurityHardening
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
@@ -45,7 +49,13 @@ data class LocalLmsSnapshot(
     val pricingOverrides: Map<String, Long> = emptyMap(),
     val customCms: List<CmsContent> = emptyList(),
     val contactMessages: List<ContactMessage> = emptyList(),
-    val auditLogs: List<AuditLog> = emptyList()
+    val auditLogs: List<AuditLog> = emptyList(),
+    val customLessonsByCourse: Map<String, List<CourseLesson>> = emptyMap(),
+    val customExams: List<Examination> = emptyList(),
+    val customQuestionsByExam: Map<String, List<ExamQuestion>> = emptyMap(),
+    val deletedQuestionIdsByExam: Map<String, List<String>> = emptyMap(),
+    val plannedUnitActivities: List<UnitLabActivity> = emptyList(),
+    val completedUnitActivitiesByUser: Map<String, Map<String, String>> = emptyMap()
 )
 
 /**
@@ -57,6 +67,7 @@ class LocalLmsStore(context: Context) {
 
     private val appContext = context.applicationContext
     private val storeFile = File(appContext.filesDir, "debels_lms_store_v1.json")
+    private val vaultPrefs = appContext.getSharedPreferences("debels_lms_vault_meta", Context.MODE_PRIVATE)
     private val localAuth = LocalAuthManager(appContext)
     private val lock = Any()
     private val _snapshot = MutableStateFlow(loadFromDisk())
@@ -118,6 +129,27 @@ class LocalLmsStore(context: Context) {
     fun observeCustomCms(): Flow<List<CmsContent>> =
         _snapshot.map { it.customCms }
 
+    fun observeCustomLessonsForCourse(courseId: String): Flow<List<CourseLesson>> =
+        _snapshot.map { it.customLessonsByCourse[courseId].orEmpty() }
+
+    fun observeAllCustomLessons(): Flow<Map<String, List<CourseLesson>>> =
+        _snapshot.map { it.customLessonsByCourse }
+
+    fun observeCustomExams(): Flow<List<Examination>> =
+        _snapshot.map { it.customExams }
+
+    fun observeCustomQuestionsForExam(examId: String): Flow<List<ExamQuestion>> =
+        _snapshot.map { it.customQuestionsByExam[examId].orEmpty() }
+
+    fun observeDeletedQuestionIdsForExam(examId: String): Flow<Set<String>> =
+        _snapshot.map { it.deletedQuestionIdsByExam[examId].orEmpty().toSet() }
+
+    fun observePlannedUnitActivities(): Flow<List<UnitLabActivity>> =
+        _snapshot.map { it.plannedUnitActivities }
+
+    fun observeUserCompletedUnitActivities(userId: String): Flow<Map<String, String>> =
+        _snapshot.map { it.completedUnitActivitiesByUser[userId].orEmpty() }
+
     fun ensureUserBootstrapped(userId: String, email: String, displayName: String?): UserProfile {
         return updateSnapshot { snap ->
             val users = snap.users.toMutableMap()
@@ -149,7 +181,7 @@ class LocalLmsStore(context: Context) {
             val resolvedRole = if (localAuth.isSuperAdminEmail(cleanEmail)) {
                 UserRole.SUPER_ADMIN.name
             } else {
-                users[userId]?.role ?: localAuth.getAccount(cleanEmail)?.role?.name ?: UserRole.STUDENT.name
+                UserRole.STUDENT.name
             }
             val existing = users[userId]
             val notifs = snap.notificationsByUser.toMutableMap()
@@ -192,7 +224,7 @@ class LocalLmsStore(context: Context) {
                 }
                 created
             } else {
-                val updated = if (existing.role != resolvedRole && localAuth.isSuperAdminEmail(cleanEmail)) {
+                val updated = if (existing.role != resolvedRole) {
                     existing.copy(role = resolvedRole)
                 } else {
                     existing
@@ -808,6 +840,121 @@ class LocalLmsStore(context: Context) {
         }
     }
 
+    fun upsertCourseLesson(actorEmail: String, lesson: CourseLesson) {
+        updateSnapshot { snap ->
+            val map = snap.customLessonsByCourse.toMutableMap()
+            val list = map[lesson.courseId].orEmpty().toMutableList()
+            val idx = list.indexOfFirst { it.id == lesson.id }
+            if (idx >= 0) list[idx] = lesson else list.add(lesson)
+            map[lesson.courseId] = list.sortedBy { it.orderIndex }
+            val logs = addAuditLog(
+                snap.auditLogs,
+                actorEmail,
+                "UPSERT_LESSON",
+                "course_lesson",
+                lesson.id,
+                "Published study note & video lesson '${lesson.title}' for ${lesson.courseId}"
+            )
+            snap.copy(customLessonsByCourse = map, auditLogs = logs) to Unit
+        }
+    }
+
+    fun upsertExamination(actorEmail: String, exam: Examination) {
+        updateSnapshot { snap ->
+            val list = snap.customExams.toMutableList()
+            val idx = list.indexOfFirst { it.id == exam.id || it.courseId == exam.courseId }
+            if (idx >= 0) list[idx] = exam else list.add(exam)
+            val logs = addAuditLog(
+                snap.auditLogs,
+                actorEmail,
+                "UPSERT_EXAM",
+                "examination",
+                exam.id,
+                "Configured examination '${exam.title}' (${exam.durationMinutes}m, pass ${exam.passMarkPercent}%)"
+            )
+            snap.copy(customExams = list, auditLogs = logs) to Unit
+        }
+    }
+
+    fun addOrUpdateExamQuestion(actorEmail: String, question: ExamQuestion) {
+        updateSnapshot { snap ->
+            val map = snap.customQuestionsByExam.toMutableMap()
+            val list = map[question.examId].orEmpty().toMutableList()
+            val idx = list.indexOfFirst { it.id == question.id }
+            if (idx >= 0) list[idx] = question else list.add(question)
+            map[question.examId] = list
+
+            val delMap = snap.deletedQuestionIdsByExam.toMutableMap()
+            val curDel = delMap[question.examId].orEmpty().filter { it != question.id }
+            delMap[question.examId] = curDel
+
+            val logs = addAuditLog(
+                snap.auditLogs,
+                actorEmail,
+                "UPSERT_EXAM_QUESTION",
+                "exam_question",
+                question.id,
+                "Saved exam question for ${question.examId}: ${question.prompt.take(80)}"
+            )
+            snap.copy(customQuestionsByExam = map, deletedQuestionIdsByExam = delMap, auditLogs = logs) to Unit
+        }
+    }
+
+    fun deleteExamQuestion(actorEmail: String, examId: String, questionId: String) {
+        updateSnapshot { snap ->
+            val map = snap.customQuestionsByExam.toMutableMap()
+            map[examId] = map[examId].orEmpty().filter { it.id != questionId }
+            val delMap = snap.deletedQuestionIdsByExam.toMutableMap()
+            delMap[examId] = (delMap[examId].orEmpty() + questionId).distinct()
+            val logs = addAuditLog(
+                snap.auditLogs,
+                actorEmail,
+                "DELETE_EXAM_QUESTION",
+                "exam_question",
+                questionId,
+                "Removed question $questionId from $examId"
+            )
+            snap.copy(customQuestionsByExam = map, deletedQuestionIdsByExam = delMap, auditLogs = logs) to Unit
+        }
+    }
+
+    fun upsertUnitLabActivity(actorEmail: String, activity: UnitLabActivity) {
+        updateSnapshot { snap ->
+            val list = snap.plannedUnitActivities.toMutableList()
+            val idx = list.indexOfFirst {
+                it.id == activity.id || (it.courseId == activity.courseId && it.unitId == activity.unitId && it.activityNumber == activity.activityNumber)
+            }
+            if (idx >= 0) list[idx] = activity else list.add(activity)
+            val logs = addAuditLog(
+                snap.auditLogs,
+                actorEmail,
+                "PLAN_UNIT_LAB",
+                "unit_lab_activity",
+                activity.id,
+                "Planned Activity #${activity.activityNumber} ('${activity.title}') for ${activity.unitTitle}"
+            )
+            snap.copy(plannedUnitActivities = list, auditLogs = logs) to Unit
+        }
+    }
+
+    fun completeUnitLabActivity(userId: String, activity: UnitLabActivity, responseText: String): Boolean {
+        return updateSnapshot { snap ->
+            val map = snap.completedUnitActivitiesByUser.toMutableMap()
+            val userMap = map[userId].orEmpty().toMutableMap()
+            val isNewCompletion = !userMap.containsKey(activity.id)
+            userMap[activity.id] = responseText.take(2000)
+            map[userId] = userMap
+
+            val users = snap.users.toMutableMap()
+            if (isNewCompletion) {
+                users[userId]?.let { u ->
+                    users[userId] = u.copy(achievementPoints = u.achievementPoints + 5L)
+                }
+            }
+            snap.copy(completedUnitActivitiesByUser = map, users = users) to isNewCompletion
+        }
+    }
+
     private fun addNotification(
         map: Map<String, List<NotificationItem>>,
         userId: String,
@@ -1138,14 +1285,126 @@ class LocalLmsStore(context: Context) {
             }
             root.put("auditLogs", logArr)
 
-            storeFile.writeText(root.toString())
+            val lessonsObj = JSONObject()
+            snap.customLessonsByCourse.forEach { (cid, list) ->
+                val arr = JSONArray()
+                list.forEach { l ->
+                    arr.put(
+                        JSONObject().apply {
+                            put("id", l.id)
+                            put("courseId", l.courseId)
+                            put("sectionTitle", l.sectionTitle)
+                            put("title", l.title)
+                            put("contentType", l.contentType)
+                            put("bodyMarkdown", l.bodyMarkdown)
+                            put("codeSnippet", l.codeSnippet)
+                            put("videoUrl", l.videoUrl)
+                            put("attachmentName", l.attachmentName)
+                            put("durationMinutes", l.durationMinutes)
+                            put("orderIndex", l.orderIndex)
+                            put("published", l.published)
+                        }
+                    )
+                }
+                lessonsObj.put(cid, arr)
+            }
+            root.put("customLessonsByCourse", lessonsObj)
+
+            val customExamArr = JSONArray()
+            snap.customExams.forEach { ex ->
+                customExamArr.put(
+                    JSONObject().apply {
+                        put("id", ex.id)
+                        put("courseId", ex.courseId)
+                        put("instructorId", ex.instructorId)
+                        put("title", ex.title)
+                        put("durationMinutes", ex.durationMinutes)
+                        put("passMarkPercent", ex.passMarkPercent)
+                        put("maxAttempts", ex.maxAttempts)
+                        put("randomizeQuestions", ex.randomizeQuestions)
+                        put("randomizeOptions", ex.randomizeOptions)
+                        put("scheduledAtText", ex.scheduledAtText)
+                        put("published", ex.published)
+                    }
+                )
+            }
+            root.put("customExams", customExamArr)
+
+            val customQObj = JSONObject()
+            snap.customQuestionsByExam.forEach { (eid, list) ->
+                val arr = JSONArray()
+                list.forEach { q ->
+                    arr.put(
+                        JSONObject().apply {
+                            put("id", q.id)
+                            put("examId", q.examId)
+                            put("prompt", q.prompt)
+                            put("questionType", q.questionType)
+                            put("options", JSONArray(q.options))
+                            put("correctOptionIndex", q.correctOptionIndex)
+                            put("correctAnswerText", q.correctAnswerText)
+                            put("points", q.points)
+                            put("published", q.published)
+                        }
+                    )
+                }
+                customQObj.put(eid, arr)
+            }
+            root.put("customQuestionsByExam", customQObj)
+
+            val delQObj = JSONObject()
+            snap.deletedQuestionIdsByExam.forEach { (eid, list) ->
+                delQObj.put(eid, JSONArray(list))
+            }
+            root.put("deletedQuestionIdsByExam", delQObj)
+
+            val plannedActsArr = JSONArray()
+            snap.plannedUnitActivities.forEach { act ->
+                plannedActsArr.put(
+                    JSONObject().apply {
+                        put("id", act.id)
+                        put("courseId", act.courseId)
+                        put("unitId", act.unitId)
+                        put("unitTitle", act.unitTitle)
+                        put("activityNumber", act.activityNumber)
+                        put("title", act.title)
+                        put("instruction", act.instruction)
+                        put("starterPrompt", act.starterPrompt)
+                        put("expectedKeyword", act.expectedKeyword)
+                        put("domain", act.domain)
+                        put("adminPlanned", act.adminPlanned)
+                        put("published", act.published)
+                    }
+                )
+            }
+            root.put("plannedUnitActivities", plannedActsArr)
+
+            val compActsObj = JSONObject()
+            snap.completedUnitActivitiesByUser.forEach { (uid, m) ->
+                val userObj = JSONObject()
+                m.forEach { (aid, resp) -> userObj.put(aid, resp) }
+                compActsObj.put(uid, userObj)
+            }
+            root.put("completedUnitActivitiesByUser", compActsObj)
+
+            val sealedPayload = AppSecurityHardening.wrapSealedJson(root.toString())
+            storeFile.writeText(sealedPayload)
+            vaultPrefs.edit().putBoolean("lms_vault_sealed_v1", true).apply()
         }
     }
 
     private fun loadFromDisk(): LocalLmsSnapshot {
         if (!storeFile.exists()) return LocalLmsSnapshot()
         return runCatching {
-            val root = JSONObject(storeFile.readText())
+            val rawDisk = storeFile.readText()
+            val allowLegacy = !vaultPrefs.getBoolean("lms_vault_sealed_v1", false)
+            val unwrappedJson = AppSecurityHardening.unwrapSealedJson(rawDisk, allowLegacyPlaintext = allowLegacy)
+                ?: return LocalLmsSnapshot()
+            val root = JSONObject(unwrappedJson)
+            if (allowLegacy && rawDisk.trimStart().startsWith("{")) {
+                storeFile.writeText(AppSecurityHardening.wrapSealedJson(root.toString()))
+                vaultPrefs.edit().putBoolean("lms_vault_sealed_v1", true).apply()
+            }
 
             val users = mutableMapOf<String, UserProfile>()
             root.optJSONObject("users")?.let { obj ->
@@ -1153,16 +1412,18 @@ class LocalLmsStore(context: Context) {
                 while (keys.hasNext()) {
                     val k = keys.next()
                     val u = obj.optJSONObject(k) ?: continue
+                    val storedEmail = u.optString("email", "")
+                    val cleanRole = if (localAuth.isSuperAdminEmail(storedEmail)) UserRole.SUPER_ADMIN.name else UserRole.STUDENT.name
                     users[k] = UserProfile(
                         id = k,
                         userId = u.optString("userId", k),
                         fullName = u.optString("fullName", "Debels Scholar"),
-                        email = u.optString("email", ""),
+                        email = storedEmail,
                         phone = u.optString("phone", ""),
                         country = u.optString("country", "Nigeria"),
                         photoUrl = u.optString("photoUrl", "").ifBlank { null },
                         bio = u.optString("bio", "").ifBlank { null },
-                        role = u.optString("role", UserRole.STUDENT.name),
+                        role = cleanRole,
                         accountStatus = u.optString("accountStatus", "ACTIVE"),
                         streakDays = u.optLong("streakDays", 1L),
                         achievementPoints = u.optLong("achievementPoints", 50L),
@@ -1468,6 +1729,140 @@ class LocalLmsStore(context: Context) {
                 }
             }
 
+            val customLessonsByCourse = mutableMapOf<String, List<CourseLesson>>()
+            root.optJSONObject("customLessonsByCourse")?.let { obj ->
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val cid = keys.next()
+                    val arr = obj.optJSONArray(cid) ?: continue
+                    val list = mutableListOf<CourseLesson>()
+                    for (i in 0 until arr.length()) {
+                        val l = arr.optJSONObject(i) ?: continue
+                        list.add(
+                            CourseLesson(
+                                id = l.optString("id"),
+                                courseId = l.optString("courseId", cid),
+                                sectionTitle = l.optString("sectionTitle"),
+                                title = l.optString("title"),
+                                contentType = l.optString("contentType", "VIDEO"),
+                                bodyMarkdown = l.optString("bodyMarkdown"),
+                                codeSnippet = l.optString("codeSnippet"),
+                                videoUrl = l.optString("videoUrl"),
+                                attachmentName = l.optString("attachmentName"),
+                                durationMinutes = l.optLong("durationMinutes", 20L),
+                                orderIndex = l.optLong("orderIndex", (i + 1).toLong()),
+                                published = l.optBoolean("published", true)
+                            )
+                        )
+                    }
+                    customLessonsByCourse[cid] = list
+                }
+            }
+
+            val customExams = mutableListOf<Examination>()
+            root.optJSONArray("customExams")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val ex = arr.optJSONObject(i) ?: continue
+                    customExams.add(
+                        Examination(
+                            id = ex.optString("id"),
+                            courseId = ex.optString("courseId"),
+                            instructorId = ex.optString("instructorId"),
+                            title = ex.optString("title"),
+                            durationMinutes = ex.optLong("durationMinutes", 30L),
+                            passMarkPercent = ex.optLong("passMarkPercent", 70L),
+                            maxAttempts = ex.optLong("maxAttempts", 5L),
+                            randomizeQuestions = ex.optBoolean("randomizeQuestions", true),
+                            randomizeOptions = ex.optBoolean("randomizeOptions", true),
+                            scheduledAtText = ex.optString("scheduledAtText", "On-Demand"),
+                            published = ex.optBoolean("published", true)
+                        )
+                    )
+                }
+            }
+
+            val customQuestionsByExam = mutableMapOf<String, List<ExamQuestion>>()
+            root.optJSONObject("customQuestionsByExam")?.let { obj ->
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val eid = keys.next()
+                    val arr = obj.optJSONArray(eid) ?: continue
+                    val list = mutableListOf<ExamQuestion>()
+                    for (i in 0 until arr.length()) {
+                        val q = arr.optJSONObject(i) ?: continue
+                        val opts = mutableListOf<String>()
+                        q.optJSONArray("options")?.let { oArr ->
+                            for (j in 0 until oArr.length()) opts.add(oArr.optString(j))
+                        }
+                        list.add(
+                            ExamQuestion(
+                                id = q.optString("id"),
+                                examId = q.optString("examId", eid),
+                                prompt = q.optString("prompt"),
+                                questionType = q.optString("questionType", "MCQ"),
+                                options = opts,
+                                correctOptionIndex = q.optLong("correctOptionIndex", 0L),
+                                correctAnswerText = q.optString("correctAnswerText"),
+                                points = q.optLong("points", 20L),
+                                published = q.optBoolean("published", true)
+                            )
+                        )
+                    }
+                    customQuestionsByExam[eid] = list
+                }
+            }
+
+            val deletedQuestionIdsByExam = mutableMapOf<String, List<String>>()
+            root.optJSONObject("deletedQuestionIdsByExam")?.let { obj ->
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val eid = keys.next()
+                    val arr = obj.optJSONArray(eid) ?: continue
+                    val list = mutableListOf<String>()
+                    for (i in 0 until arr.length()) list.add(arr.optString(i))
+                    deletedQuestionIdsByExam[eid] = list
+                }
+            }
+
+            val plannedUnitActivities = mutableListOf<UnitLabActivity>()
+            root.optJSONArray("plannedUnitActivities")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val a = arr.optJSONObject(i) ?: continue
+                    plannedUnitActivities.add(
+                        UnitLabActivity(
+                            id = a.optString("id"),
+                            courseId = a.optString("courseId"),
+                            unitId = a.optString("unitId"),
+                            unitTitle = a.optString("unitTitle"),
+                            activityNumber = a.optLong("activityNumber", 1L),
+                            title = a.optString("title"),
+                            instruction = a.optString("instruction"),
+                            starterPrompt = a.optString("starterPrompt"),
+                            expectedKeyword = a.optString("expectedKeyword"),
+                            domain = a.optString("domain", "PROGRAMMING"),
+                            adminPlanned = a.optBoolean("adminPlanned", true),
+                            published = a.optBoolean("published", true)
+                        )
+                    )
+                }
+            }
+
+            val completedUnitActivitiesByUser = mutableMapOf<String, Map<String, String>>()
+            root.optJSONObject("completedUnitActivitiesByUser")?.let { obj ->
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val uid = keys.next()
+                    val userObj = obj.optJSONObject(uid) ?: continue
+                    val m = mutableMapOf<String, String>()
+                    val actKeys = userObj.keys()
+                    while (actKeys.hasNext()) {
+                        val aid = actKeys.next()
+                        m[aid] = userObj.optString(aid)
+                    }
+                    completedUnitActivitiesByUser[uid] = m
+                }
+            }
+
             LocalLmsSnapshot(
                 users = users,
                 enrollmentsByUser = enrollmentsByUser,
@@ -1482,7 +1877,13 @@ class LocalLmsStore(context: Context) {
                 pricingOverrides = pricingOverrides,
                 customCms = customCms,
                 contactMessages = contactMessages,
-                auditLogs = auditLogs
+                auditLogs = auditLogs,
+                customLessonsByCourse = customLessonsByCourse,
+                customExams = customExams,
+                customQuestionsByExam = customQuestionsByExam,
+                deletedQuestionIdsByExam = deletedQuestionIdsByExam,
+                plannedUnitActivities = plannedUnitActivities,
+                completedUnitActivitiesByUser = completedUnitActivitiesByUser
             )
         }.getOrElse { LocalLmsSnapshot() }
     }

@@ -24,12 +24,14 @@ import com.example.data.model.NotificationItem
 import com.example.data.model.PaymentRecord
 import com.example.data.model.PracticalLab
 import com.example.data.model.PricingPlan
+import com.example.data.model.UnitLabActivity
 import com.example.data.model.UserProfile
 import com.example.data.model.UserRole
 import com.example.data.remote.AcademyRepository
 import com.example.data.remote.AdminRepository
 import com.example.data.remote.BankPaymentConfig
 import com.example.data.seed.DefaultCatalog
+import com.example.data.seed.DefaultLabCurriculum
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -47,6 +49,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import java.util.UUID
 
 data class AcademyDashboardState(
     val isLoading: Boolean = true,
@@ -59,6 +62,10 @@ data class AcademyDashboardState(
     val exams: List<Examination> = DefaultCatalog.examinations,
     val pricingPlans: List<PricingPlan> = DefaultCatalog.pricingPlans,
     val cmsContent: List<CmsContent> = DefaultCatalog.cmsContent,
+    val customLessonsByCourse: Map<String, List<CourseLesson>> = emptyMap(),
+    val unitLabActivities: List<UnitLabActivity> = emptyList(),
+    val completedUnitActivityIds: Set<String> = emptySet(),
+    val unitActivityResponses: Map<String, String> = emptyMap(),
     val enrollments: List<Enrollment> = emptyList(),
     val lessonProgress: List<LessonProgress> = emptyList(),
     val notifications: List<NotificationItem> = emptyList(),
@@ -126,13 +133,8 @@ class AcademyViewModel(
             val adm = adminRepo
             if (repo != null && adm != null && firebaseAuth?.currentUser != null) {
                 val result = repo.ensureUserBootstrapped()
-                result.onSuccess { profile ->
-                    val role = if (localAuth.isSuperAdminEmail(currentUserEmail)) {
-                        UserRole.SUPER_ADMIN
-                    } else {
-                        UserRole.fromRaw(profile.role)
-                    }
-                    if ((role == UserRole.ADMIN || role == UserRole.SUPER_ADMIN) && firebaseAuth.currentUser?.isEmailVerified == true) {
+                result.onSuccess {
+                    if (localAuth.isSuperAdminEmail(currentUserEmail) && firebaseAuth.currentUser?.isEmailVerified == true) {
                         adm.seedCatalogIfAdmin()
                     }
                 }.onFailure { err ->
@@ -162,10 +164,10 @@ class AcademyViewModel(
     private val profileFlow: Flow<UserProfile?> = combine(localProfileFlow, cloudProfileFlow) { local, cloud ->
         val chosen = cloud ?: local
         val resolvedEmail = chosen?.email?.takeIf { it.isNotBlank() } ?: currentUserEmail
-        val effectiveRole = if (localAuth.isSuperAdminEmail(resolvedEmail)) {
+        val effectiveRole = if (localAuth.isSuperAdminEmail(resolvedEmail) && localAuth.isSuperAdminEmail(currentUserEmail)) {
             UserRole.SUPER_ADMIN.name
         } else {
-            chosen?.role ?: local?.role ?: UserRole.STUDENT.name
+            UserRole.STUDENT.name
         }
         chosen?.copy(
             email = resolvedEmail,
@@ -181,10 +183,10 @@ class AcademyViewModel(
 
     private val roleFlow: Flow<UserRole> = profileFlow.map { profile ->
         val email = profile?.email?.takeIf { it.isNotBlank() } ?: currentUserEmail
-        if (localAuth.isSuperAdminEmail(email) || localAuth.isSuperAdminEmail(currentUserEmail)) {
+        if (localAuth.isSuperAdminEmail(email) && localAuth.isSuperAdminEmail(currentUserEmail)) {
             UserRole.SUPER_ADMIN
         } else {
-            UserRole.fromRaw(profile?.role)
+            UserRole.STUDENT
         }
     }
 
@@ -195,10 +197,14 @@ class AcademyViewModel(
         academyRepo?.takeIf { hasFirebaseSession() }?.observePublishedExams()?.safeCatch(emptyList(), "exams") ?: flowOf(emptyList<Examination>()),
         academyRepo?.takeIf { hasFirebaseSession() }?.observePublishedPricing()?.safeCatch(emptyList(), "pricing") ?: flowOf(emptyList<PricingPlan>()),
         academyRepo?.takeIf { hasFirebaseSession() }?.observePublishedCms()?.safeCatch(emptyList(), "cms") ?: flowOf(emptyList<CmsContent>()),
+        academyRepo?.takeIf { hasFirebaseSession() }?.observePublishedUnitLabActivities()?.safeCatch(emptyList(), "unitLabs") ?: flowOf(emptyList<UnitLabActivity>()),
         localStore.observeCustomAcademies(),
         localStore.observeCustomCourses(),
         localStore.observePricingOverrides(),
-        localStore.observeCustomCms()
+        localStore.observeCustomCms(),
+        localStore.observeAllCustomLessons(),
+        localStore.observeCustomExams(),
+        localStore.observePlannedUnitActivities()
     ) { arr ->
         @Suppress("UNCHECKED_CAST")
         val cloudAcads = arr[0] as List<Academy>
@@ -213,30 +219,52 @@ class AcademyViewModel(
         @Suppress("UNCHECKED_CAST")
         val cloudCms = arr[5] as List<CmsContent>
         @Suppress("UNCHECKED_CAST")
-        val customAcads = arr[6] as List<Academy>
+        val cloudUnitActivities = arr[6] as List<UnitLabActivity>
         @Suppress("UNCHECKED_CAST")
-        val customCourses = arr[7] as List<Course>
+        val customAcads = arr[7] as List<Academy>
         @Suppress("UNCHECKED_CAST")
-        val pricingOverrides = arr[8] as Map<String, Long>
+        val customCourses = arr[8] as List<Course>
         @Suppress("UNCHECKED_CAST")
-        val customCms = arr[9] as List<CmsContent>
+        val pricingOverrides = arr[9] as Map<String, Long>
+        @Suppress("UNCHECKED_CAST")
+        val customCms = arr[10] as List<CmsContent>
+        @Suppress("UNCHECKED_CAST")
+        val customLessons = arr[11] as Map<String, List<CourseLesson>>
+        @Suppress("UNCHECKED_CAST")
+        val customExams = arr[12] as List<Examination>
+        @Suppress("UNCHECKED_CAST")
+        val localUnitActivities = arr[13] as List<UnitLabActivity>
 
-        val academies = (cloudAcads.ifEmpty { DefaultCatalog.academies } + customAcads)
-            .distinctBy { it.id }
+        val academies = (DefaultCatalog.academies + cloudAcads + customAcads)
+            .associateBy { it.id }
+            .values
             .sortedBy { it.sortOrder }
-        val courses = (cloudCourses.ifEmpty { DefaultCatalog.courses } + customCourses)
-            .distinctBy { it.id }
-        val labs = cloudLabs.ifEmpty { DefaultCatalog.labs }
-        val exams = cloudExams.ifEmpty { DefaultCatalog.examinations }
+        val courses = (DefaultCatalog.courses + cloudCourses + customCourses)
+            .associateBy { it.id }
+            .values
+            .toList()
+        val labs = (DefaultCatalog.labs + cloudLabs)
+            .associateBy { it.id }
+            .values
+            .toList()
+        val exams = (DefaultCatalog.examinations + cloudExams + customExams)
+            .associateBy { it.courseId }
+            .values
+            .toList()
         val pricing = cloudPricing.ifEmpty { DefaultCatalog.pricingPlans }.map { plan ->
             val override = pricingOverrides[plan.tier]
             if (override != null) plan.copy(priceNgn = override) else plan
         }
-        val cms = (customCms + cloudCms.ifEmpty { DefaultCatalog.cmsContent })
-            .distinctBy { it.id }
+        val cms = (DefaultCatalog.cmsContent + cloudCms + customCms)
+            .associateBy { it.id }
+            .values
             .sortedBy { it.sortOrder }
+        val unitLabActivities = (cloudUnitActivities + localUnitActivities)
+            .associateBy { "${it.courseId}_${it.unitId}_${it.activityNumber}" }
+            .values
+            .toList()
 
-        CatalogBundle(academies, courses, labs, exams, pricing, cms)
+        CatalogBundle(academies, courses, labs, exams, pricing, cms, customLessons, unitLabActivities)
     }
 
     private fun <T> mergeByKey(cloud: List<T>, local: List<T>, key: (T) -> String): List<T> =
@@ -256,7 +284,8 @@ class AcademyViewModel(
         localStore.observeUserLabSubmissions(currentUserId),
         localStore.observeUserExamAttempts(currentUserId),
         localStore.observeUserPayments(currentUserId),
-        localStore.observeUserCertificates(currentUserId)
+        localStore.observeUserCertificates(currentUserId),
+        localStore.observeUserCompletedUnitActivities(currentUserId)
     ) { arr ->
         @Suppress("UNCHECKED_CAST")
         val enr = mergeByKey(arr[0] as List<Enrollment>, arr[7] as List<Enrollment>) { it.courseId }
@@ -272,7 +301,9 @@ class AcademyViewModel(
         val pays = mergeByKey(arr[5] as List<PaymentRecord>, arr[12] as List<PaymentRecord>) { it.reference }
         @Suppress("UNCHECKED_CAST")
         val certs = mergeByKey(arr[6] as List<CertificateRecord>, arr[13] as List<CertificateRecord>) { it.certificateNumber }
-        StudentBundle(enr, prog, notifs, labs, exams, pays, certs)
+        @Suppress("UNCHECKED_CAST")
+        val unitActivityResponses = arr[14] as Map<String, String>
+        StudentBundle(enr, prog, notifs, labs, exams, pays, certs, unitActivityResponses)
     }
 
     private val adminBundleFlow: Flow<AdminBundle> = roleFlow.flatMapLatest { role ->
@@ -349,6 +380,10 @@ class AcademyViewModel(
             exams = catalog.exams,
             pricingPlans = catalog.pricing,
             cmsContent = catalog.cms,
+            customLessonsByCourse = catalog.customLessons,
+            unitLabActivities = catalog.unitLabActivities,
+            completedUnitActivityIds = student.unitActivityResponses.keys,
+            unitActivityResponses = student.unitActivityResponses,
             enrollments = student.enrollments,
             lessonProgress = student.progress,
             notifications = student.notifications,
@@ -376,17 +411,34 @@ class AcademyViewModel(
         )
     )
 
-    fun observeLessonsForCourse(courseId: String): Flow<List<CourseLesson>> =
-        academyRepo?.takeIf { hasFirebaseSession() }?.observeCourseLessons(courseId)
-            ?.map { it.ifEmpty { DefaultCatalog.lessonsByCourse[courseId].orEmpty() } }
-            ?.safeCatch(DefaultCatalog.lessonsByCourse[courseId].orEmpty(), "lessons_$courseId")
-            ?: flowOf(DefaultCatalog.lessonsByCourse[courseId].orEmpty())
+    fun observeLessonsForCourse(courseId: String): Flow<List<CourseLesson>> {
+        val cloudFlow = academyRepo?.takeIf { hasFirebaseSession() }?.observeCourseLessons(courseId)
+            ?.safeCatch(emptyList(), "lessons_$courseId")
+            ?: flowOf(emptyList())
+        return combine(cloudFlow, localStore.observeCustomLessonsForCourse(courseId)) { cloud, local ->
+            (DefaultCatalog.lessonsByCourse[courseId].orEmpty() + cloud + local)
+                .associateBy { it.id }
+                .values
+                .sortedBy { it.orderIndex }
+        }
+    }
 
-    fun observeQuestionsForExam(examId: String): Flow<List<ExamQuestion>> =
-        academyRepo?.takeIf { hasFirebaseSession() }?.observeExamQuestions(examId)
-            ?.map { it.ifEmpty { DefaultCatalog.questionsByExam[examId].orEmpty() } }
-            ?.safeCatch(DefaultCatalog.questionsByExam[examId].orEmpty(), "questions_$examId")
-            ?: flowOf(DefaultCatalog.questionsByExam[examId].orEmpty())
+    fun observeQuestionsForExam(examId: String): Flow<List<ExamQuestion>> {
+        val cloudFlow = academyRepo?.takeIf { hasFirebaseSession() }?.observeExamQuestions(examId)
+            ?.safeCatch(emptyList(), "questions_$examId")
+            ?: flowOf(emptyList())
+        return combine(
+            cloudFlow,
+            localStore.observeCustomQuestionsForExam(examId),
+            localStore.observeDeletedQuestionIdsForExam(examId)
+        ) { cloud, local, deleted ->
+            (DefaultCatalog.questionsByExam[examId].orEmpty() + cloud + local)
+                .associateBy { it.id }
+                .values
+                .filter { it.id !in deleted }
+                .toList()
+        }
+    }
 
     fun toggleDarkMode(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setDarkMode(enabled) }
@@ -420,10 +472,15 @@ class AcademyViewModel(
 
     fun enrollInCourse(course: Course, totalLessons: Int) {
         viewModelScope.launch {
-            val resolvedCount = DefaultCatalog.lessonsByCourse[course.id]?.size ?: totalLessons.coerceAtLeast(1)
-            localStore.enrollInCourse(currentUserId, course, resolvedCount)
+            val mergedCount = (DefaultCatalog.lessonsByCourse[course.id].orEmpty() +
+                uiState.value.customLessonsByCourse[course.id].orEmpty())
+                .distinctBy { it.id }
+                .size
+                .coerceAtLeast(totalLessons)
+                .coerceAtLeast(1)
+            localStore.enrollInCourse(currentUserId, course, mergedCount)
             if (hasFirebaseSession()) {
-                academyRepo?.enrollInCourse(course, resolvedCount)
+                academyRepo?.enrollInCourse(course, mergedCount)
             }
             _bannerMessage.value = "Enrolled in ${course.title}!"
         }
@@ -967,6 +1024,233 @@ class AcademyViewModel(
         }
     }
 
+    fun saveCourseLesson(
+        courseId: String,
+        existingLessonId: String?,
+        sectionTitle: String,
+        title: String,
+        contentType: String,
+        bodyMarkdown: String,
+        codeSnippet: String,
+        videoUrl: String,
+        attachmentName: String,
+        durationMinutes: Long
+    ) {
+        if (title.trim().length < 2 || bodyMarkdown.trim().length < 5) {
+            _errorMessage.value = "Enter a lesson title and study material notes before publishing."
+            return
+        }
+        val existingList = (DefaultCatalog.lessonsByCourse[courseId].orEmpty() +
+            uiState.value.customLessonsByCourse[courseId].orEmpty())
+            .associateBy { it.id }
+        val existing = existingLessonId?.let { existingList[it] }
+        val lessonId = existing?.id ?: "les_${courseId.takeLast(6)}_${UUID.randomUUID().toString().take(6)}"
+        val nextOrder = existing?.orderIndex ?: ((existingList.values.maxOfOrNull { it.orderIndex } ?: 0L) + 1L)
+        val lesson = CourseLesson(
+            id = lessonId,
+            courseId = courseId,
+            sectionTitle = sectionTitle.trim().ifBlank { "Unit ${nextOrder.coerceAtLeast(1L)}" }.take(120),
+            title = title.trim().take(150),
+            contentType = contentType.ifBlank { if (videoUrl.isNotBlank()) "VIDEO" else "TEXT" },
+            bodyMarkdown = bodyMarkdown.trim().take(10000),
+            codeSnippet = codeSnippet.trim().take(5000),
+            videoUrl = videoUrl.trim().take(500),
+            attachmentName = attachmentName.trim().take(200),
+            durationMinutes = durationMinutes.coerceIn(1L, 600L),
+            orderIndex = nextOrder,
+            published = true
+        )
+        viewModelScope.launch {
+            localStore.upsertCourseLesson(currentUserEmail, lesson)
+            if (hasFirebaseSession()) {
+                adminRepo?.upsertCourseLesson(lesson)
+            }
+            _bannerMessage.value = "Study notes & video lesson '${lesson.title}' published to Student Portal!"
+        }
+    }
+
+    fun saveExaminationSettings(
+        courseId: String,
+        examTitle: String,
+        durationMinutes: Long,
+        passMarkPercent: Long,
+        maxAttempts: Long,
+        randomizeQuestions: Boolean
+    ) {
+        if (examTitle.trim().length < 2) {
+            _errorMessage.value = "Enter a valid examination title."
+            return
+        }
+        val existing = uiState.value.exams.firstOrNull { it.courseId == courseId }
+        val exam = Examination(
+            id = existing?.id ?: "exam_$courseId",
+            courseId = courseId,
+            instructorId = existing?.instructorId?.ifBlank { currentUserId } ?: currentUserId,
+            title = examTitle.trim().take(150),
+            durationMinutes = durationMinutes.coerceIn(5L, 360L),
+            passMarkPercent = passMarkPercent.coerceIn(1L, 100L),
+            maxAttempts = maxAttempts.coerceIn(1L, 20L),
+            randomizeQuestions = randomizeQuestions,
+            randomizeOptions = existing?.randomizeOptions ?: false,
+            scheduledAtText = existing?.scheduledAtText?.ifBlank { "On-Demand" } ?: "On-Demand",
+            published = true
+        )
+        viewModelScope.launch {
+            localStore.upsertExamination(currentUserEmail, exam)
+            if (hasFirebaseSession()) {
+                adminRepo?.upsertExamination(exam)
+            }
+            _bannerMessage.value = "Exam settings saved for '${exam.title}'."
+        }
+    }
+
+    fun saveExamQuestion(
+        examId: String,
+        courseId: String,
+        existingQuestionId: String?,
+        prompt: String,
+        questionType: String,
+        options: List<String>,
+        correctOptionIndex: Long,
+        correctAnswerText: String,
+        points: Long
+    ) {
+        if (prompt.trim().length < 2) {
+            _errorMessage.value = "Enter the exam question prompt based on your study material."
+            return
+        }
+        val resolvedExamId = examId.ifBlank { "exam_$courseId" }
+        val cleanOptions = when (questionType) {
+            "MCQ" -> options.map { it.trim() }.filter { it.isNotBlank() }.take(6)
+            "TRUE_FALSE" -> listOf("True", "False")
+            else -> emptyList()
+        }
+        if (questionType == "MCQ" && cleanOptions.size < 2) {
+            _errorMessage.value = "Provide at least 2 answer options for a multiple-choice question."
+            return
+        }
+        if ((questionType == "SHORT_ANSWER" || questionType == "PRACTICAL") && correctAnswerText.isBlank()) {
+            _errorMessage.value = "Enter expected grading keywords for this short-answer question."
+            return
+        }
+        val qId = existingQuestionId ?: "q_${resolvedExamId.takeLast(6)}_${UUID.randomUUID().toString().take(6)}"
+        val resolvedIndex = when (questionType) {
+            "MCQ", "TRUE_FALSE" -> correctOptionIndex.coerceIn(0L, (cleanOptions.size - 1).coerceAtLeast(0).toLong())
+            else -> -1L
+        }
+        val question = ExamQuestion(
+            id = qId,
+            examId = resolvedExamId,
+            prompt = prompt.trim().take(1000),
+            questionType = questionType,
+            options = cleanOptions,
+            correctOptionIndex = resolvedIndex,
+            correctAnswerText = correctAnswerText.trim().take(500),
+            points = points.coerceIn(1L, 100L),
+            published = true
+        )
+        viewModelScope.launch {
+            if (uiState.value.exams.none { it.courseId == courseId }) {
+                val courseTitle = uiState.value.courses.firstOrNull { it.id == courseId }?.title ?: "Course"
+                val defaultExam = Examination(
+                    id = resolvedExamId,
+                    courseId = courseId,
+                    instructorId = currentUserId,
+                    title = "$courseTitle Certification Examination",
+                    durationMinutes = 30L,
+                    passMarkPercent = 70L,
+                    maxAttempts = 3L,
+                    randomizeQuestions = false,
+                    randomizeOptions = false,
+                    scheduledAtText = "On-Demand",
+                    published = true
+                )
+                localStore.upsertExamination(currentUserEmail, defaultExam)
+                if (hasFirebaseSession()) adminRepo?.upsertExamination(defaultExam)
+            }
+            localStore.addOrUpdateExamQuestion(currentUserEmail, question)
+            if (hasFirebaseSession()) {
+                adminRepo?.upsertExamQuestion(question)
+            }
+            _bannerMessage.value = "Exam question published from study material!"
+        }
+    }
+
+    fun deleteExamQuestion(examId: String, questionId: String) {
+        viewModelScope.launch {
+            localStore.deleteExamQuestion(currentUserEmail, examId, questionId)
+            if (hasFirebaseSession()) {
+                adminRepo?.deleteExamQuestion(examId, questionId)
+            }
+            _bannerMessage.value = "Exam question removed."
+        }
+    }
+
+    fun planUnitLabActivity(
+        course: Course,
+        lesson: CourseLesson,
+        activityNumber: Long,
+        title: String,
+        instruction: String,
+        starterPrompt: String,
+        expectedKeyword: String
+    ) {
+        if (title.trim().length < 2 || instruction.trim().length < 2) {
+            _errorMessage.value = "Enter both activity title and practical instruction."
+            return
+        }
+        val actId = "uact_${lesson.id}_${activityNumber.coerceIn(1L, 30L)}"
+        val activity = UnitLabActivity(
+            id = actId,
+            courseId = course.id,
+            unitId = lesson.id,
+            unitTitle = lesson.title,
+            activityNumber = activityNumber.coerceIn(1L, 30L),
+            title = title.trim().take(150),
+            instruction = instruction.trim().take(2000),
+            starterPrompt = starterPrompt.trim().take(1000),
+            expectedKeyword = expectedKeyword.trim().take(200),
+            domain = DefaultLabCurriculum.domainForCourse(course),
+            adminPlanned = true,
+            published = true
+        )
+        viewModelScope.launch {
+            localStore.upsertUnitLabActivity(currentUserEmail, activity)
+            if (hasFirebaseSession()) {
+                adminRepo?.upsertUnitLabActivity(activity)
+            }
+            _bannerMessage.value = "Live Lab Step #$activityNumber updated for '${lesson.title}'!"
+        }
+    }
+
+    fun completeUnitLabActivity(
+        course: Course,
+        lesson: CourseLesson,
+        activity: UnitLabActivity,
+        responseText: String,
+        totalUnitsInCourse: Int
+    ) {
+        if (responseText.isBlank()) {
+            _errorMessage.value = "Enter your practical response or command before running verification."
+            return
+        }
+        if (activity.expectedKeyword.isNotBlank() &&
+            !responseText.contains(activity.expectedKeyword, ignoreCase = true)
+        ) {
+            _errorMessage.value = "Hint: include '${activity.expectedKeyword}' in your practical response for Step #${activity.activityNumber}."
+            return
+        }
+        viewModelScope.launch {
+            localStore.enrollInCourse(currentUserId, course, totalUnitsInCourse.coerceAtLeast(1))
+            val isNew = localStore.completeUnitLabActivity(currentUserId, activity, responseText.trim())
+            _bannerMessage.value = if (isNew) {
+                "Unit '${lesson.title}' • Activity #${activity.activityNumber}/10 completed (+5 XP)!"
+            } else {
+                "Unit '${lesson.title}' • Activity #${activity.activityNumber} response updated."
+            }
+        }
+    }
+
     fun seedCatalogNow() {
         viewModelScope.launch {
             val adm = adminRepo?.takeIf { hasFirebaseSession() }
@@ -986,7 +1270,9 @@ class AcademyViewModel(
         val labs: List<PracticalLab>,
         val exams: List<Examination>,
         val pricing: List<PricingPlan>,
-        val cms: List<CmsContent>
+        val cms: List<CmsContent>,
+        val customLessons: Map<String, List<CourseLesson>>,
+        val unitLabActivities: List<UnitLabActivity>
     )
 
     private data class StudentBundle(
@@ -996,7 +1282,8 @@ class AcademyViewModel(
         val labSubs: List<LabSubmission>,
         val examAttempts: List<ExamAttempt>,
         val payments: List<PaymentRecord>,
-        val certificates: List<CertificateRecord>
+        val certificates: List<CertificateRecord>,
+        val unitActivityResponses: Map<String, String>
     )
 
     private data class AdminBundle(

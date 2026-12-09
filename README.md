@@ -77,14 +77,14 @@ Once pushed, the **Android CI** GitHub Action in `.github/workflows/android-ci.y
 
 ---
 
-## Publishing Release v1.1.0 (Downloadable APK)
-This repository includes `.github/workflows/release.yml`, which automatically builds an installable Android `.apk` and attaches it to a public **GitHub Release** (`v1.1.0`) for visitors to download:
+## Publishing Release v1.1.1 (Downloadable APK)
+This repository includes `.github/workflows/release.yml`, which automatically builds an installable Android `.apk` and attaches it to a public **GitHub Release** (`v1.1.1`) for visitors to download:
 
 1. Push the latest changes from AI Studio to your GitHub repository.
-2. In GitHub, pushing to `main` automatically creates and publishes **Release v1.1.0** (`Debels Tech Academy v1.1.0`), or you can trigger it manually from **Actions** → **Release v1.1.0 APK** → **Run workflow**, or push a Git tag locally:
+2. In GitHub, pushing to `main` automatically creates and publishes **Release v1.1.1** (`Debels Tech Academy v1.1.1`), or you can trigger it manually from **Actions** → **Release v1.1.1 APK** → **Run workflow**, or push a Git tag locally:
    ```bash
-   git tag v1.1.0
-   git push origin v1.1.0
+   git tag v1.1.1
+   git push origin v1.1.1
    ```
 3. *(Optional for Firebase Auth in CI-built APKs)* If `app/google-services.json` is omitted when pushing to GitHub, copy its contents and save it as a GitHub Actions secret named `GOOGLE_SERVICES_JSON` (or base64-encoded as `GOOGLE_SERVICES_JSON_BASE64`) so Google Sign-In & Firestore are bundled into GitHub Release APKs.
 4. *(Optional for Play Store signing)* Add `RELEASE_KEYSTORE_BASE64`, `STORE_PASSWORD`, and `KEY_PASSWORD` under **Settings → Secrets and variables → Actions** to build a release-signed `.apk` and `.aab` automatically. Without those secrets, the workflow publishes a ready-to-install APK cleanly.

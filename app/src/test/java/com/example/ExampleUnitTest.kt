@@ -1,10 +1,13 @@
 package com.example
 
 import com.example.auth.LocalAuthManager
+import com.example.data.model.UnitLabActivity
 import com.example.data.remote.BankPaymentConfig
 import com.example.data.seed.DefaultCatalog
+import com.example.data.seed.DefaultLabCurriculum
 import com.example.ui.components.courseImageFor
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -45,9 +48,83 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun super_admin_email_and_deterministic_uid_helpers_work() {
+    fun every_study_unit_generates_ten_live_practical_activities_and_merges_admin_plans() {
+        DefaultCatalog.courses.forEach { course ->
+            val lessons = DefaultCatalog.lessonsByCourse[course.id].orEmpty()
+            lessons.forEach { unit ->
+                val defaultActivities = DefaultLabCurriculum.defaultActivitiesForLesson(course, unit)
+                assertEquals("Expected 10 activities for unit ${unit.id}", 10, defaultActivities.size)
+                assertEquals((1L..10L).toList(), defaultActivities.map { it.activityNumber })
+                defaultActivities.forEach { act ->
+                    assertFalse("Default activity should not be flagged adminPlanned", act.adminPlanned)
+                    assertTrue(act.title.isNotBlank())
+                    assertTrue(act.instruction.isNotBlank())
+                }
+            }
+        }
+
+        val sampleCourse = DefaultCatalog.courses.first()
+        val sampleUnit = DefaultCatalog.lessonsByCourse[sampleCourse.id]!!.first()
+        val customStep = UnitLabActivity(
+            id = "uact_${sampleUnit.id}_3",
+            courseId = sampleCourse.id,
+            unitId = sampleUnit.id,
+            unitTitle = sampleUnit.title,
+            activityNumber = 3L,
+            title = "Custom Admin Lab Step",
+            instruction = "Execute the instructor-planned workflow.",
+            starterPrompt = "RUN CHECK",
+            expectedKeyword = "CHECK",
+            domain = DefaultLabCurriculum.domainForCourse(sampleCourse),
+            adminPlanned = true,
+            published = true
+        )
+        val merged = DefaultLabCurriculum.mergeUnitActivities(
+            course = sampleCourse,
+            lessons = listOf(sampleUnit),
+            adminPlannedActivities = listOf(customStep)
+        )
+        assertEquals(10, merged.size)
+        val replaced = merged.first { it.activityNumber == 3L }
+        assertTrue(replaced.adminPlanned)
+        assertEquals("Custom Admin Lab Step", replaced.title)
+    }
+
+    @Test
+    fun single_super_admin_email_and_deterministic_uid_helpers_work() {
         assertEquals("debelstutorials@gmail.com", LocalAuthManager.SUPER_ADMIN_EMAIL)
-        assertEquals("Debels Super Admin", LocalAuthManager.defaultDisplayName("  DEBELSMASTER@TEST.COM ".trim().let { LocalAuthManager.SUPER_ADMIN_EMAIL }))
+        assertEquals("Debels Super Admin", LocalAuthManager.defaultDisplayName(LocalAuthManager.SUPER_ADMIN_EMAIL))
         assertTrue(LocalAuthManager.deterministicUid("Student.One@Gmail.com").startsWith("usr_student_one_gmail_com"))
+        assertFalse("destinyabels@gmail.com".equals(LocalAuthManager.SUPER_ADMIN_EMAIL, ignoreCase = true))
+    }
+
+    @Test
+    fun sealed_vault_and_session_signatures_reject_tampering() {
+        val originalJson = """{"role":"STUDENT","paid":false}"""
+        val sealed = com.example.security.AppSecurityHardening.wrapSealedJson(originalJson)
+        assertEquals(originalJson, com.example.security.AppSecurityHardening.unwrapSealedJson(sealed, allowLegacyPlaintext = false))
+
+        // Tampering any character in the sealed envelope invalidates verification
+        val tampered = sealed.dropLast(2) + if (sealed.endsWith("A=")) "B=" else "A="
+        assertEquals(null, com.example.security.AppSecurityHardening.unwrapSealedJson(tampered, allowLegacyPlaintext = false))
+        assertEquals(null, com.example.security.AppSecurityHardening.unwrapSealedJson("""{"role":"SUPER_ADMIN"}""", allowLegacyPlaintext = false))
+
+        val sig = com.example.security.AppSecurityHardening.signSessionEmail("student@example.com")
+        assertTrue(com.example.security.AppSecurityHardening.verifySessionEmail("student@example.com", sig))
+        assertFalse(com.example.security.AppSecurityHardening.verifySessionEmail(LocalAuthManager.SUPER_ADMIN_EMAIL, sig))
+    }
+
+    @Test
+    fun app_updater_enforces_trusted_github_https_urls_and_semver() {
+        assertTrue(com.example.security.AppSecurityHardening.verifyTrustedGitHubUrl("https://api.github.com/repos/destinyabels/debels-tech-academy/releases/latest"))
+        assertTrue(com.example.security.AppSecurityHardening.verifyTrustedGitHubUrl("https://objects.githubusercontent.com/github-production-release-asset/app.apk"))
+        assertFalse(com.example.security.AppSecurityHardening.verifyTrustedGitHubUrl("http://github.com/destinyabels/debels-tech-academy/releases"))
+        assertFalse(com.example.security.AppSecurityHardening.verifyTrustedGitHubUrl("https://evil-mirror.example.com/app.apk"))
+        assertFalse(com.example.security.AppSecurityHardening.verifyTrustedGitHubUrl("https://127.0.0.1/app.apk"))
+
+        assertTrue(com.example.util.AppUpdateChecker.isVersionGreater("1.2.0", "1.1.1"))
+        assertTrue(com.example.util.AppUpdateChecker.isVersionGreater("1.1.2", "1.1.1"))
+        assertFalse(com.example.util.AppUpdateChecker.isVersionGreater("1.1.1", "1.1.1"))
+        assertFalse(com.example.util.AppUpdateChecker.isVersionGreater("1.0.2", "1.1.1"))
     }
 }

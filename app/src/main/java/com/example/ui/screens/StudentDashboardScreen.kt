@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,8 +27,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudUpload
@@ -46,12 +49,14 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -70,14 +75,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.model.CertificateRecord
@@ -460,55 +476,474 @@ private fun MetricMiniCard(label: String, value: String, color: Color, modifier:
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CertificatesTabList(
     state: AcademyDashboardState,
     onDownloadPdf: (CertificateRecord) -> Unit
 ) {
-    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item { Text("My Digital Certificates", style = MaterialTheme.typography.headlineMedium) }
+    var inspectedCert by remember { mutableStateOf<CertificateRecord?>(null) }
+
+    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        item {
+            Text("University Diplomas & Certificates", style = MaterialTheme.typography.headlineMedium)
+            Text(
+                "Official senate-sealed academic credentials with QR verification & printable degree PDF.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
         if (state.certificates.isEmpty()) {
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                    Column(modifier = Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Image(
-                            painter = painterResource(id = R.drawable.debels_logo_mark),
-                            contentDescription = "Debels ICT Solutions Seal",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(88.dp).clip(CircleShape)
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text("No Certificates Earned Yet", style = MaterialTheme.typography.titleMedium)
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            color = Color(0xFF0A192F),
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .size(92.dp)
+                                .border(2.dp, Color(0xFFB8860B), CircleShape)
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.debels_logo_mark),
+                                contentDescription = "Debels ICT Solutions Seal",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize().padding(10.dp)
+                            )
+                        }
+                        Text("No Academic Diplomas Conferred Yet", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "Complete all course lessons, pass the final exam, and upload your bank transfer/deposit receipt for Moniepoint MFB verification to unlock your official PDF & QR certificate.",
+                            "Complete all course units, pass the final exam, and upload your Moniepoint MFB receipt for verification to unlock your university-grade degree certificate.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
                         )
                     }
                 }
             }
         } else {
             items(state.certificates, key = { it.certificateNumber }) { cert ->
-                val color = if (cert.status == "VALID") EmeraldVerified else CrimsonAlert
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                val valid = cert.status == "VALID"
+                val parchment = Color(0xFFFCF8EE)
+                val navyInk = Color(0xFF0A192F)
+                val goldBorder = Color(0xFFB8860B)
+                val crimsonWax = Color(0xFF7F1D1D)
+
+                Surface(
+                    color = parchment,
+                    shape = RoundedCornerShape(14.dp),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(4.dp, navyInk, RoundedCornerShape(14.dp))
+                        .padding(4.dp)
+                        .border(1.5.dp, goldBorder, RoundedCornerShape(10.dp))
+                ) {
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(18.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        StatusBadge("${cert.certificateLevel} • ${cert.status}", color)
-                        Text(cert.courseName, style = MaterialTheme.typography.titleLarge)
-                        Text("${cert.studentName} • ${cert.academyName}", style = MaterialTheme.typography.bodyMedium)
-                        Text("Cert No: ${cert.certificateNumber} • Issued ${cert.issuedDateText}", style = MaterialTheme.typography.labelSmall)
-                        QrCodePreview(verificationCode = cert.verificationCode)
-                        Button(
-                            onClick = { onDownloadPdf(cert) },
-                            modifier = Modifier.fillMaxWidth().testTag("download_pdf_${cert.certificateNumber}")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
                         ) {
-                            Icon(Icons.Default.Download, contentDescription = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Download / Share PDF Certificate")
+                            Surface(
+                                color = Color(0xFF0B1723),
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .border(1.5.dp, goldBorder, CircleShape)
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.debels_logo_mark),
+                                    contentDescription = "Debels Crest",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize().padding(5.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = "DEBELS TECH ACADEMY",
+                                    fontFamily = FontFamily.Serif,
+                                    fontWeight = FontWeight.Bold,
+                                    color = navyInk,
+                                    fontSize = 15.sp,
+                                    letterSpacing = 1.4.sp
+                                )
+                                Text(
+                                    text = "CONFERMENT OF ${cert.certificateLevel} DIPLOMA",
+                                    fontFamily = FontFamily.Serif,
+                                    fontWeight = FontWeight.Bold,
+                                    color = crimsonWax,
+                                    fontSize = 11.sp,
+                                    letterSpacing = 0.8.sp
+                                )
+                            }
                         }
+
+                        HorizontalDivider(color = goldBorder.copy(alpha = 0.7f), thickness = 1.dp)
+
+                        Text(
+                            text = cert.studentName,
+                            fontFamily = FontFamily.Serif,
+                            fontStyle = FontStyle.Italic,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 23.sp,
+                            color = navyInk,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = cert.courseName,
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 17.sp,
+                            color = Color(0xFF132D54),
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = "School of ${cert.academyName}  •  Registry: ${cert.certificateNumber}",
+                            fontFamily = FontFamily.Serif,
+                            fontSize = 12.sp,
+                            color = Color(0xFF334155),
+                            textAlign = TextAlign.Center
+                        )
+
+                        StatusBadge(
+                            text = "${cert.certificateLevel} HONOURS • ${cert.status}",
+                            color = if (valid) EmeraldVerified else CrimsonAlert
+                        )
+
+                        QrCodePreview(verificationCode = cert.verificationCode)
+
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { inspectedCert = cert },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("view_diploma_${cert.certificateNumber}")
+                            ) {
+                                Icon(Icons.Default.Visibility, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("View Diploma")
+                            }
+                            Button(
+                                onClick = { onDownloadPdf(cert) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("download_pdf_${cert.certificateNumber}")
+                            ) {
+                                Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Download PDF")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    inspectedCert?.let { cert ->
+        UniversityDegreeCertificateDialog(
+            cert = cert,
+            onDismiss = { inspectedCert = null },
+            onDownloadPdf = { onDownloadPdf(cert) }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun UniversityDegreeCertificateDialog(
+    cert: CertificateRecord,
+    onDismiss: () -> Unit,
+    onDownloadPdf: () -> Unit
+) {
+    val navyDark = Color(0xFF0A192F)
+    val navyRich = Color(0xFF132D54)
+    val burnishedGold = Color(0xFFB8860B)
+    val brightGold = Color(0xFFD4AF37)
+    val crimsonSeal = Color(0xFF7F1D1D)
+    val parchment = Color(0xFFFCF8EE)
+    val verifyUrl = remember(cert.verificationCode) { QrAndPdfGenerator.verificationUrlFor(cert.verificationCode) }
+    val qrBitmap = remember(verifyUrl) { QrAndPdfGenerator.generateQrBitmap(verifyUrl, 220) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            color = Color(0xFF071019).copy(alpha = 0.94f),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .widthIn(max = 760.dp)
+                        .fillMaxWidth()
+                        .background(
+                            Brush.radialGradient(
+                                listOf(parchment, Color(0xFFF6EEDB))
+                            ),
+                            RoundedCornerShape(8.dp)
+                        )
+                        .border(6.dp, navyDark, RoundedCornerShape(8.dp))
+                        .padding(6.dp)
+                        .border(2.dp, burnishedGold, RoundedCornerShape(4.dp))
+                        .padding(5.dp)
+                        .border(1.dp, navyDark, RoundedCornerShape(2.dp))
+                ) {
+                    // Ornamental corner filigree & academic wax seal backdrop
+                    Canvas(modifier = Modifier.matchParentSize()) {
+                        val corners = listOf(
+                            Offset(14.dp.toPx(), 14.dp.toPx()),
+                            Offset(size.width - 14.dp.toPx(), 14.dp.toPx()),
+                            Offset(14.dp.toPx(), size.height - 14.dp.toPx()),
+                            Offset(size.width - 14.dp.toPx(), size.height - 14.dp.toPx())
+                        )
+                        corners.forEach { c ->
+                            drawCircle(burnishedGold, radius = 7.dp.toPx(), center = c, style = Stroke(1.4.dp.toPx()))
+                            drawCircle(navyDark, radius = 3.5.dp.toPx(), center = c)
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        // Top University Crest
+                        Surface(
+                            color = Color(0xFF0B1723),
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .size(68.dp)
+                                .border(2.dp, burnishedGold, CircleShape)
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.debels_logo_mark),
+                                contentDescription = "Debels Tech Academy Official Crest",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize().padding(8.dp)
+                            )
+                        }
+
+                        Text(
+                            text = "DEBELS TECH ACADEMY",
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 21.sp,
+                            letterSpacing = 2.sp,
+                            color = navyDark,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = "${cert.organizationName.uppercase()}  •  ACADEMIC SENATE & EXAMINATION BOARD",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            letterSpacing = 1.2.sp,
+                            color = Color(0xFF8B6508),
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = "CONFERMENT OF ${cert.certificateLevel} ACADEMIC DIPLOMA",
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            letterSpacing = 1.1.sp,
+                            color = crimsonSeal,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = "Upon the recommendation of the Faculty and by authority of the Academic Senate, be it known that",
+                            fontFamily = FontFamily.Serif,
+                            fontStyle = FontStyle.Italic,
+                            fontSize = 12.sp,
+                            color = Color(0xFF334155),
+                            textAlign = TextAlign.Center
+                        )
+
+                        Text(
+                            text = cert.studentName,
+                            fontFamily = FontFamily.Serif,
+                            fontStyle = FontStyle.Italic,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 30.sp,
+                            color = navyDark,
+                            textAlign = TextAlign.Center
+                        )
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.74f)
+                                .height(2.dp)
+                                .background(burnishedGold)
+                        )
+
+                        Text(
+                            text = "having fulfilled all prescribed lectures, laboratory practicums, and comprehensive examinations, is hereby conferred this credential in",
+                            fontFamily = FontFamily.Serif,
+                            fontStyle = FontStyle.Italic,
+                            fontSize = 12.sp,
+                            color = Color(0xFF334155),
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = cert.courseName,
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 20.sp,
+                            color = navyRich,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = "Faculty of ${cert.academyName}   •   Honours Tier: ${cert.certificateLevel}",
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp,
+                            color = Color(0xFF78350F),
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = "REGISTRY NO: ${cert.certificateNumber}   |   CONFERRED: ${cert.issuedDateText}   |   ${cert.status}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (cert.status == "VALID") Color(0xFF065F46) else CrimsonAlert,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
+                        )
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        // Signatures + Scalloped Academic Wax Seal + QR Block
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.widthIn(min = 136.dp)
+                            ) {
+                                Canvas(modifier = Modifier.width(120.dp).height(26.dp)) {
+                                    val sig = Path().apply {
+                                        moveTo(8f, size.height * 0.8f)
+                                        cubicTo(30f, 2f, 52f, size.height, 74f, size.height * 0.3f)
+                                        cubicTo(90f, 4f, 102f, size.height * 0.7f, 114f, size.height * 0.45f)
+                                    }
+                                    drawPath(sig, Color(0xFF1E3A8A), style = Stroke(2.2f, cap = StrokeCap.Round))
+                                }
+                                HorizontalDivider(color = navyDark, thickness = 1.dp, modifier = Modifier.width(130.dp))
+                                Text("Engr. Destiny Abels", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 11.sp, color = navyDark)
+                                Text("Director of Academic Affairs", fontFamily = FontFamily.Serif, fontStyle = FontStyle.Italic, fontSize = 9.sp, color = Color(0xFF475569))
+                            }
+
+                            // Embossed Scalloped University Wax Seal
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.size(76.dp)) {
+                                    Canvas(modifier = Modifier.fillMaxSize()) {
+                                        val cx = size.width / 2f
+                                        val cy = size.height / 2f
+                                        val pts = 24
+                                        val outerR = size.minDimension * 0.46f
+                                        val innerR = size.minDimension * 0.39f
+                                        val p = Path()
+                                        for (i in 0 until pts * 2) {
+                                            val ang = i * Math.PI / pts
+                                            val r = if (i % 2 == 0) outerR else innerR
+                                            val px = cx + (r * kotlin.math.cos(ang)).toFloat()
+                                            val py = cy + (r * kotlin.math.sin(ang)).toFloat()
+                                            if (i == 0) p.moveTo(px, py) else p.lineTo(px, py)
+                                        }
+                                        p.close()
+                                        drawPath(p, burnishedGold)
+                                        drawCircle(brightGold, radius = size.minDimension * 0.34f, style = Stroke(2f))
+                                        drawCircle(crimsonSeal, radius = size.minDimension * 0.29f)
+                                    }
+                                    Text(
+                                        text = "DEBELS\nSENATE",
+                                        fontFamily = FontFamily.Serif,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 7.sp,
+                                        lineHeight = 9.sp,
+                                        color = Color(0xFFFEF3C7),
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.widthIn(min = 136.dp)
+                            ) {
+                                Canvas(modifier = Modifier.width(120.dp).height(26.dp)) {
+                                    val sig = Path().apply {
+                                        moveTo(10f, size.height * 0.72f)
+                                        cubicTo(32f, 4f, 54f, size.height * 0.9f, 76f, size.height * 0.25f)
+                                        cubicTo(94f, 6f, 104f, size.height * 0.75f, 114f, size.height * 0.5f)
+                                    }
+                                    drawPath(sig, Color(0xFF1E3A8A), style = Stroke(2.2f, cap = StrokeCap.Round))
+                                }
+                                HorizontalDivider(color = navyDark, thickness = 1.dp, modifier = Modifier.width(130.dp))
+                                Text("Office of the Registrar", fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 11.sp, color = navyDark)
+                                Text("Chief Examination Officer", fontFamily = FontFamily.Serif, fontStyle = FontStyle.Italic, fontSize = 9.sp, color = Color(0xFF475569))
+                            }
+
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(72.dp)
+                                        .background(Color.White)
+                                        .border(1.5.dp, burnishedGold)
+                                        .padding(4.dp)
+                                ) {
+                                    Image(
+                                        bitmap = qrBitmap.asImageBitmap(),
+                                        contentDescription = "Diploma verification QR",
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                Text("Scan to Verify", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = navyDark)
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Row(
+                    modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f).testTag("close_diploma_preview_button")
+                    ) {
+                        Text("Close", color = Color.White)
+                    }
+                    Button(
+                        onClick = onDownloadPdf,
+                        modifier = Modifier.weight(1f).testTag("share_diploma_pdf_button")
+                    ) {
+                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Save / Share Official PDF")
                     }
                 }
             }
