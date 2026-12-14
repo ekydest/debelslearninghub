@@ -67,10 +67,11 @@ class AcademyRepository(
             val userSnap = userRef.get().await()
             val roleSnap = roleRef.get().await()
             val isVerifiedSuperAdmin = isSuperAdminEmail(user.email) && user.isEmailVerified
-            val assignedRole = if (isVerifiedSuperAdmin) {
-                UserRole.SUPER_ADMIN.name
-            } else {
-                UserRole.STUDENT.name
+            val existingStoredRoleRecord = roleSnap.getString("role")?.uppercase()
+            val assignedRole = when {
+                isVerifiedSuperAdmin -> UserRole.SUPER_ADMIN.name
+                existingStoredRoleRecord == UserRole.ADMIN.name || existingStoredRoleRecord == UserRole.INSTRUCTOR.name -> existingStoredRoleRecord
+                else -> UserRole.STUDENT.name
             }
 
             if (!roleSnap.exists() || isVerifiedSuperAdmin) {
@@ -111,16 +112,16 @@ class AcademyRepository(
                 )
             } else {
                 val currentStoredRole = userSnap.getString("role") ?: UserRole.STUDENT.name
-                if (assignedRole != currentStoredRole) {
+                if (isVerifiedSuperAdmin && currentStoredRole != UserRole.SUPER_ADMIN.name) {
                     userRef.update(
                         mapOf(
-                            "role" to assignedRole,
+                            "role" to UserRole.SUPER_ADMIN.name,
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     ).await()
                 }
             }
-            val effectiveRole = if (isSuperAdminEmail(user.email)) UserRole.SUPER_ADMIN.name else UserRole.STUDENT.name
+            val effectiveRole = assignedRole
             val refreshed = (userRef.get().await().toObject(UserProfile::class.java, ServerTimestampBehavior.ESTIMATE)
                 ?: UserProfile(userId = uid, fullName = user.displayName ?: "Debels Scholar", email = user.email ?: "", role = effectiveRole))
                 .copy(role = effectiveRole)
@@ -335,7 +336,17 @@ class AcademyRepository(
                 .await()
                 .toObjects(CertificateRecord::class.java, ServerTimestampBehavior.ESTIMATE)
                 .firstOrNull()
-            Result.success(byNum)
+            if (byNum != null) return Result.success(byNum)
+
+            val byUrl = db.collection("certificates")
+                .whereEqualTo("publicVerifiable", true)
+                .whereEqualTo("verifyUrl", clean)
+                .limit(1)
+                .get()
+                .await()
+                .toObjects(CertificateRecord::class.java, ServerTimestampBehavior.ESTIMATE)
+                .firstOrNull()
+            Result.success(byUrl)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -723,9 +734,16 @@ class AcademyRepository(
         course: Course,
         enrollment: Enrollment,
         tier: String,
-        paymentReference: String
+        paymentReference: String,
+        certificateCode: String,
+        verifyUrl: String,
+        issueDate: String,
+        finalScore: Long
     ): Result<CertificateRecord> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (certificateCode.isBlank() || verifyUrl.isBlank()) {
+            return Result.failure(IllegalStateException("Could not issue certificate, please try again"))
+        }
         // Enforce non-bypassable qualification check:
         if (enrollment.progressPercent < 100L || !enrollment.examPassed) {
             return Result.failure(IllegalStateException("Course completion and passing exam are required before certificate issuance."))
@@ -751,22 +769,27 @@ class AcademyRepository(
             val existing = db.document(path).get().await()
             if (existing.exists()) {
                 val existingRecord = existing.toObject(CertificateRecord::class.java, ServerTimestampBehavior.ESTIMATE)!!
-                return Result.success(existingRecord)
+                if (existingRecord.verifyUrl.isNotBlank()) {
+                    return Result.success(existingRecord)
+                }
             }
-            val dateStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-            val certNum = "DTA-${SimpleDateFormat("yyyy", Locale.US).format(Date())}-${UUID.randomUUID().toString().take(6).uppercase(Locale.US)}"
-            val verifyCode = "VRF_${UUID.randomUUID().toString().replace("-", "").take(16).uppercase(Locale.US)}"
+            val cleanCode = certificateCode.trim().take(100)
+            val cleanUrl = verifyUrl.trim().take(500)
+            val cleanDate = issueDate.trim().take(40)
+            val cleanScore = finalScore.coerceIn(0L, 100L)
             val payload = mapOf(
                 "userId" to uid,
                 "studentName" to studentName.take(120),
                 "courseId" to course.id,
                 "courseName" to course.title.take(150),
                 "academyName" to course.academyName.take(120),
-                "certificateNumber" to certNum,
-                "verificationCode" to verifyCode,
+                "certificateNumber" to cleanCode,
+                "verificationCode" to cleanCode,
+                "verifyUrl" to cleanUrl,
+                "finalScore" to cleanScore,
                 "certificateLevel" to tier,
                 "organizationName" to "DEBELS ICT SOLUTIONS",
-                "issuedDateText" to dateStr,
+                "issuedDateText" to cleanDate,
                 "status" to "VALID",
                 "revocationReason" to "",
                 "publicVerifiable" to true,
@@ -785,7 +808,7 @@ class AcademyRepository(
                 ).await()
             createNotificationInternal(
                 uid = uid,
-                title = "Certificate Issued: $certNum",
+                title = "Certificate Issued: $cleanCode",
                 message = "Your $tier certificate for ${course.title} is ready for PDF download and QR verification.",
                 category = "CERTIFICATE"
             )

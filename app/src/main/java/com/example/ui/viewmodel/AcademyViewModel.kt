@@ -1,10 +1,15 @@
 package com.example.ui.viewmodel
 
+import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ai.AiLessonArchitectService
+import com.example.ai.DocumentExtractorService
 import com.example.auth.LocalAuthManager
 import com.example.data.local.LocalLmsStore
+import com.example.data.local.ModularLmsStateSlice
+import com.example.data.local.ModularLocalStoreManager
 import com.example.data.local.PreferencesRepository
 import com.example.data.model.Academy
 import com.example.data.model.AuditLog
@@ -14,6 +19,8 @@ import com.example.data.model.CmsContent
 import com.example.data.model.ContactMessage
 import com.example.data.model.Course
 import com.example.data.model.CourseLesson
+import com.example.data.model.CourseModule
+import com.example.data.model.CourseSubmodule
 import com.example.data.model.Enrollment
 import com.example.data.model.ExamAttempt
 import com.example.data.model.ExamQuestion
@@ -30,8 +37,12 @@ import com.example.data.model.UserRole
 import com.example.data.remote.AcademyRepository
 import com.example.data.remote.AdminRepository
 import com.example.data.remote.BankPaymentConfig
+import com.example.data.remote.ModularCourseRepository
 import com.example.data.seed.DefaultCatalog
 import com.example.data.seed.DefaultLabCurriculum
+import com.example.data.seed.ModularCurriculumMapper
+import com.example.media.VideoProductionOrchestrator
+import com.example.util.CertificateIssuerService
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -43,6 +54,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -82,7 +94,12 @@ data class AcademyDashboardState(
     val auditLogs: List<AuditLog> = emptyList(),
     val isDarkMode: Boolean = false,
     val bannerMessage: String? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val isIssuingCertificate: Boolean = false,
+    val certificateIssuanceError: String? = null,
+    val modularState: ModularLmsStateSlice = ModularLmsStateSlice(),
+    val isExtractingDocument: Boolean = false,
+    val activeAiGenerationMessage: String? = null
 )
 
 data class BankPaymentModalState(
@@ -110,7 +127,9 @@ class AcademyViewModel(
     val currentUserEmail: String,
     private val currentUserDisplayName: String?,
     private val firebaseAuth: FirebaseAuth?,
-    val cloudUserId: String? = null
+    val cloudUserId: String? = null,
+    private val modularCourseRepo: ModularCourseRepository? = null,
+    private val appContext: Context? = null
 ) : ViewModel() {
 
     private val effectiveCloudUid: String
@@ -127,8 +146,39 @@ class AcademyViewModel(
     private val _bankPaymentModal = MutableStateFlow(BankPaymentModalState())
     val bankPaymentModal: StateFlow<BankPaymentModalState> = _bankPaymentModal.asStateFlow()
 
+    private val _isIssuingCertificate = MutableStateFlow(false)
+    private val _certificateIssuanceError = MutableStateFlow<String?>(null)
+    private var pendingCertificateRetryPayment: PaymentRecord? = null
+
     private fun hasFirebaseSession(): Boolean =
         academyRepo != null && adminRepo != null && firebaseAuth?.currentUser != null
+
+    val modularStore: ModularLocalStoreManager = ModularLocalStoreManager(localStore)
+    private val aiArchitectService: AiLessonArchitectService by lazy { AiLessonArchitectService() }
+    val modular: ModularCourseController by lazy {
+        val safeContext = appContext?.applicationContext
+        val extractor = safeContext?.let { DocumentExtractorService(it, aiArchitectService) }
+        val orchestrator = safeContext?.let { VideoProductionOrchestrator(it, modularStore, aiArchitectService) }
+        ModularCourseController(
+            scope = viewModelScope,
+            localStore = localStore,
+            modularStore = modularStore,
+            modularRepoProvider = { modularCourseRepo },
+            documentExtractor = extractor,
+            aiArchitect = aiArchitectService,
+            orchestrator = orchestrator,
+            currentUserId = currentUserId,
+            currentUserEmail = currentUserEmail,
+            currentUserNameProvider = {
+                uiState.value.profile?.fullName?.ifBlank { null }
+                    ?: currentUserDisplayName?.ifBlank { null }
+                    ?: LocalAuthManager.defaultDisplayName(currentUserEmail)
+            },
+            hasCloudSession = { hasFirebaseSession() },
+            onBanner = { _bannerMessage.value = it },
+            onError = { _errorMessage.value = it }
+        )
+    }
 
     init {
         localStore.ensureUserBootstrapped(currentUserId, currentUserEmail, currentUserDisplayName)
@@ -168,10 +218,15 @@ class AcademyViewModel(
     private val profileFlow: Flow<UserProfile?> = combine(localProfileFlow, cloudProfileFlow) { local, cloud ->
         val chosen = local ?: cloud
         val resolvedEmail = chosen?.email?.takeIf { it.isNotBlank() } ?: currentUserEmail
-        val effectiveRole = if (localAuth.isSuperAdminEmail(resolvedEmail) && localAuth.isSuperAdminEmail(currentUserEmail)) {
-            UserRole.SUPER_ADMIN.name
-        } else {
-            UserRole.STUDENT.name
+        val cloudRole = cloud?.role?.let { UserRole.fromRaw(it) }
+        val localRole = local?.role?.let { UserRole.fromRaw(it) }
+        val accountRole = localAuth.getAccount(resolvedEmail)?.role
+        val effectiveRole = when {
+            localAuth.isSuperAdminEmail(resolvedEmail) && localAuth.isSuperAdminEmail(currentUserEmail) -> UserRole.SUPER_ADMIN.name
+            cloudRole == UserRole.ADMIN || cloudRole == UserRole.INSTRUCTOR -> cloudRole.name
+            localRole == UserRole.ADMIN || localRole == UserRole.INSTRUCTOR -> localRole.name
+            accountRole == UserRole.ADMIN || accountRole == UserRole.INSTRUCTOR -> accountRole.name
+            else -> UserRole.STUDENT.name
         }
         val immutableId = if (localAuth.isSuperAdminEmail(resolvedEmail)) {
             LocalAuthManager.CANONICAL_SUPER_ADMIN_ID
@@ -201,7 +256,11 @@ class AcademyViewModel(
         if (localAuth.isSuperAdminEmail(email) && localAuth.isSuperAdminEmail(currentUserEmail)) {
             UserRole.SUPER_ADMIN
         } else {
-            UserRole.STUDENT
+            when (UserRole.fromRaw(profile?.role)) {
+                UserRole.ADMIN -> UserRole.ADMIN
+                UserRole.INSTRUCTOR -> UserRole.INSTRUCTOR
+                else -> UserRole.STUDENT
+            }
         }
     }
 
@@ -257,6 +316,7 @@ class AcademyViewModel(
         val courses = (DefaultCatalog.courses + cloudCourses + customCourses)
             .associateBy { it.id }
             .values
+            .mapIndexed { idx, crs -> ModularCurriculumMapper.enrichCourse(crs, idx + 1) }
             .toList()
         val labs = (DefaultCatalog.labs + cloudLabs)
             .associateBy { it.id }
@@ -336,7 +396,14 @@ class AcademyViewModel(
             } else {
                 combined[key]?.userId ?: LocalAuthManager.deterministicUid(cleanEmail).takeIf { cleanEmail.isNotBlank() } ?: rawUser.userId
             }
-            val effectiveRole = if (isAdmin) UserRole.SUPER_ADMIN.name else UserRole.STUDENT.name
+            val parsedRawRole = UserRole.fromRaw(rawUser.role)
+            val parsedExistingRole = combined[key]?.role?.let { UserRole.fromRaw(it) }
+            val effectiveRole = when {
+                isAdmin -> UserRole.SUPER_ADMIN.name
+                parsedRawRole == UserRole.ADMIN || parsedRawRole == UserRole.INSTRUCTOR -> parsedRawRole.name
+                parsedExistingRole == UserRole.ADMIN || parsedExistingRole == UserRole.INSTRUCTOR -> parsedExistingRole.name
+                else -> UserRole.STUDENT.name
+            }
             val existing = combined[key]
             combined[key] = if (existing == null) {
                 rawUser.copy(
@@ -410,7 +477,15 @@ class AcademyViewModel(
         }
     }
 
-    val uiState: StateFlow<AcademyDashboardState> = combine(
+    private val modularBundleFlow: Flow<Triple<ModularLmsStateSlice, Boolean, String?>> = combine(
+        localStore.observeModularState(),
+        modular.isExtractingDocument,
+        modular.activeAiGenerationMessage
+    ) { slice, extracting, aiMsg ->
+        Triple(slice, extracting, aiMsg)
+    }
+
+    private val coreDashboardStateFlow: Flow<AcademyDashboardState> = combine(
         profileFlow,
         roleFlow,
         catalogFlow,
@@ -418,7 +493,9 @@ class AcademyViewModel(
         adminBundleFlow,
         prefsRepo.isDarkMode,
         _bannerMessage,
-        _errorMessage
+        _errorMessage,
+        _isIssuingCertificate,
+        _certificateIssuanceError
     ) { arr ->
         val profile = arr[0] as UserProfile?
         val role = arr[1] as UserRole
@@ -428,6 +505,8 @@ class AcademyViewModel(
         val darkMode = arr[5] as Boolean
         val banner = arr[6] as String?
         val err = arr[7] as String?
+        val isIssuingCert = arr[8] as Boolean
+        val certError = arr[9] as String?
 
         AcademyDashboardState(
             isLoading = false,
@@ -460,7 +539,20 @@ class AcademyViewModel(
             auditLogs = admin.auditLogs,
             isDarkMode = darkMode,
             bannerMessage = banner,
-            errorMessage = err
+            errorMessage = err,
+            isIssuingCertificate = isIssuingCert,
+            certificateIssuanceError = certError
+        )
+    }
+
+    val uiState: StateFlow<AcademyDashboardState> = combine(
+        coreDashboardStateFlow,
+        modularBundleFlow
+    ) { dash, modTriple ->
+        dash.copy(
+            modularState = modTriple.first,
+            isExtractingDocument = modTriple.second,
+            activeAiGenerationMessage = modTriple.third
         )
     }.stateIn(
         scope = viewModelScope,
@@ -564,6 +656,14 @@ class AcademyViewModel(
                 )
             }
             _bannerMessage.value = "Lesson marked completed (+20 XP)!"
+            val verifiedPayment = uiState.value.payments.firstOrNull {
+                it.courseId == course.id && it.status == "VERIFIED" && it.verifiedOnBackend
+            }
+            val alreadyCertified = uiState.value.certificates.any { it.courseId == course.id && it.verifyUrl.isNotBlank() }
+            val updatedEnrollment = localStore.observeEnrollments(currentUserId).first().firstOrNull { it.courseId == course.id }
+            if (!alreadyCertified && verifiedPayment != null && updatedEnrollment?.certEligible == true) {
+                issueCertificateFromVerifiedPayment(verifiedPayment)
+            }
         }
     }
 
@@ -673,6 +773,16 @@ class AcademyViewModel(
                 "Congratulations! You passed ${exam.title} with $pct%."
             } else {
                 "Exam scored $pct% (Pass mark: ${exam.passMarkPercent}%). Review materials and retry."
+            }
+            if (passed) {
+                val verifiedPayment = uiState.value.payments.firstOrNull {
+                    it.courseId == exam.courseId && it.status == "VERIFIED" && it.verifiedOnBackend
+                }
+                val alreadyCertified = uiState.value.certificates.any { it.courseId == exam.courseId && it.verifyUrl.isNotBlank() }
+                val latestEnrollment = localStore.observeEnrollments(currentUserId).first().firstOrNull { it.courseId == exam.courseId }
+                if (!alreadyCertified && verifiedPayment != null && (latestEnrollment?.progressPercent ?: 0L) >= 100L) {
+                    issueCertificateFromVerifiedPayment(verifiedPayment)
+                }
             }
         }
     }
@@ -863,50 +973,114 @@ class AcademyViewModel(
     }
 
     fun issueCertificateFromVerifiedPayment(payment: PaymentRecord) {
+        if (_isIssuingCertificate.value) return
         val course = uiState.value.courses.firstOrNull { it.id == payment.courseId } ?: return
         val enrollment = uiState.value.enrollments.firstOrNull { it.courseId == payment.courseId }
-        if (enrollment == null) {
+        if (enrollment == null || enrollment.progressPercent < 100L || !enrollment.examPassed) {
             _errorMessage.value = "Complete all course lessons and pass the final exam before issuing your certificate."
             return
         }
-        val studentName = uiState.value.profile?.fullName?.ifBlank { null } ?: payment.studentName
+        val studentName = uiState.value.profile?.fullName?.ifBlank { null }
+            ?: payment.studentName.ifBlank { LocalAuthManager.defaultDisplayName(currentUserEmail) }
+        val examIdsForCourse = uiState.value.exams.filter { it.courseId == course.id }.map { it.id }.toSet()
+        val bestAttemptScore = uiState.value.examAttempts
+            .filter { it.courseId == course.id || it.examId in examIdsForCourse }
+            .maxOfOrNull { it.finalScorePercent }
+        val finalScore = (bestAttemptScore ?: enrollment.bestExamScore).coerceIn(0L, 100L)
+        val issueDate = CertificateIssuerService.todayIsoDate()
+
+        pendingCertificateRetryPayment = payment
+        _certificateIssuanceError.value = null
+        _isIssuingCertificate.value = true
+
         viewModelScope.launch {
+            val remoteRes = CertificateIssuerService.issueCertificate(
+                fullName = studentName,
+                courseName = course.title,
+                issueDate = issueDate,
+                score = finalScore
+            )
+            if (remoteRes.isFailure) {
+                _isIssuingCertificate.value = false
+                _certificateIssuanceError.value = CertificateIssuerService.ISSUANCE_FAILED_MESSAGE
+                _errorMessage.value = CertificateIssuerService.ISSUANCE_FAILED_MESSAGE
+                return@launch
+            }
+
+            val issuedPayload = remoteRes.getOrThrow()
             val cloudRepo = academyRepo?.takeIf { hasFirebaseSession() }
-            val res = if (cloudRepo != null) {
+            val persistRes = if (cloudRepo != null) {
                 val cloudRes = cloudRepo.issueCertificateAfterVerification(
                     studentName = studentName,
                     course = course,
                     enrollment = enrollment,
                     tier = payment.tier,
-                    paymentReference = payment.reference
+                    paymentReference = payment.reference,
+                    certificateCode = issuedPayload.certificateCode,
+                    verifyUrl = issuedPayload.verifyUrl,
+                    issueDate = issueDate,
+                    finalScore = finalScore
                 )
-                if (cloudRes.isSuccess) cloudRes else localStore.issueCertificateAfterVerification(
+                localStore.issueCertificateAfterVerification(
                     userId = currentUserId,
                     studentName = studentName,
                     course = course,
                     tier = payment.tier,
-                    paymentReference = payment.reference
-                )
+                    paymentReference = payment.reference,
+                    certificateCode = issuedPayload.certificateCode,
+                    verifyUrl = issuedPayload.verifyUrl,
+                    issueDate = issueDate,
+                    finalScore = finalScore
+                ).let { localRes ->
+                    if (cloudRes.isSuccess) cloudRes else localRes
+                }
             } else {
                 localStore.issueCertificateAfterVerification(
                     userId = currentUserId,
                     studentName = studentName,
                     course = course,
                     tier = payment.tier,
-                    paymentReference = payment.reference
+                    paymentReference = payment.reference,
+                    certificateCode = issuedPayload.certificateCode,
+                    verifyUrl = issuedPayload.verifyUrl,
+                    issueDate = issueDate,
+                    finalScore = finalScore
                 )
             }
-            res.onSuccess { cert ->
+
+            _isIssuingCertificate.value = false
+            persistRes.onSuccess { cert ->
+                pendingCertificateRetryPayment = null
+                _certificateIssuanceError.value = null
                 _bannerMessage.value = "Certificate ${cert.certificateNumber} issued!"
             }.onFailure { err ->
-                _errorMessage.value = err.localizedMessage ?: "Cannot issue certificate."
+                _certificateIssuanceError.value = CertificateIssuerService.ISSUANCE_FAILED_MESSAGE
+                _errorMessage.value = err.localizedMessage ?: CertificateIssuerService.ISSUANCE_FAILED_MESSAGE
             }
         }
     }
 
+    fun retryCertificateIssuance() {
+        val payment = pendingCertificateRetryPayment
+            ?: uiState.value.payments.firstOrNull { pay ->
+                pay.status == "VERIFIED" &&
+                    pay.verifiedOnBackend &&
+                    uiState.value.certificates.none { it.courseId == pay.courseId && it.verifyUrl.isNotBlank() }
+            }
+        if (payment != null) {
+            issueCertificateFromVerifiedPayment(payment)
+        } else {
+            _certificateIssuanceError.value = CertificateIssuerService.ISSUANCE_FAILED_MESSAGE
+        }
+    }
+
+    fun dismissCertificateIssuanceError() {
+        _certificateIssuanceError.value = null
+    }
+
     fun verifyCertificate(query: String) {
         if (query.isBlank()) {
-            _errorMessage.value = "Enter a Certificate Number (e.g. DTA-2026-...) or Verification Code."
+            _errorMessage.value = "Enter a Certificate Code or Verify URL."
             return
         }
         viewModelScope.launch {

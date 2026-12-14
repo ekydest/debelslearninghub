@@ -478,12 +478,16 @@ fun CourseCard(
 
 @Composable
 fun QrCodePreview(
-    verificationCode: String,
+    certificateCode: String,
+    verifyUrl: String,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val url = remember(verificationCode) { QrAndPdfGenerator.verificationUrlFor(verificationCode) }
-    val bitmap = remember(url) { QrAndPdfGenerator.generateQrBitmap(url, 320) }
+    val cleanUrl = remember(verifyUrl) { verifyUrl.trim() }
+    val qrPayload = remember(cleanUrl, certificateCode) { cleanUrl.ifBlank { certificateCode.trim() } }
+    val bitmap = remember(qrPayload) {
+        if (qrPayload.isNotBlank()) QrAndPdfGenerator.generateQrBitmap(qrPayload, 320) else null
+    }
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
@@ -494,27 +498,120 @@ fun QrCodePreview(
                 .clip(RoundedCornerShape(12.dp))
                 .background(Color.White)
                 .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
-                .clickable { QrAndPdfGenerator.openWebsiteVerification(context, verificationCode) }
+                .clickable(enabled = cleanUrl.isNotBlank()) {
+                    QrAndPdfGenerator.openVerifyUrl(context, cleanUrl)
+                }
                 .padding(8.dp),
             contentAlignment = Alignment.Center
         ) {
-            Image(
-                bitmap = bitmap.asImageBitmap(),
-                contentDescription = "Certificate verification QR code for $verificationCode",
-                modifier = Modifier.size(148.dp)
-            )
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap.asImageBitmap(),
+                    contentDescription = "Certificate verification QR code for $certificateCode",
+                    modifier = Modifier.size(148.dp)
+                )
+            }
         }
-        Spacer(modifier = Modifier.height(6.dp))
-        TextButton(
-            onClick = { QrAndPdfGenerator.openWebsiteVerification(context, verificationCode) },
-            modifier = Modifier.testTag("open_qr_verify_url_button")
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = "Verify this certificate",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFF0A192F),
+            textAlign = TextAlign.Center
+        )
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 48.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(enabled = cleanUrl.isNotBlank(), role = Role.Button) {
+                    QrAndPdfGenerator.openVerifyUrl(context, cleanUrl)
+                }
+                .padding(horizontal = 10.dp, vertical = 6.dp)
+                .testTag("open_qr_verify_url_button")
         ) {
-            Text(
-                text = url,
-                style = MaterialTheme.typography.labelSmall,
-                color = ElectricBlue,
-                textAlign = TextAlign.Center
-            )
+            if (certificateCode.isNotBlank()) {
+                Text(
+                    text = certificateCode,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    color = ElectricBlue,
+                    textDecoration = if (cleanUrl.isNotBlank()) TextDecoration.Underline else TextDecoration.None,
+                    textAlign = TextAlign.Center
+                )
+            }
+            if (cleanUrl.isNotBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = cleanUrl,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ElectricBlue,
+                    textDecoration = TextDecoration.Underline,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun CertificateIssuanceErrorBanner(
+    errorMessage: String?,
+    isIssuing: Boolean,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (isIssuing) {
+        Surface(
+            color = ElectricBlue.copy(alpha = 0.10f),
+            shape = RoundedCornerShape(14.dp),
+            modifier = modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.4.dp)
+                Text(
+                    text = "Issuing official certificate...",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+    } else if (!errorMessage.isNullOrBlank()) {
+        Surface(
+            color = CrimsonAlert.copy(alpha = 0.10f),
+            shape = RoundedCornerShape(14.dp),
+            modifier = modifier
+                .fillMaxWidth()
+                .border(1.dp, CrimsonAlert.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                .testTag("certificate_issue_error_banner")
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = errorMessage,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = CrimsonAlert,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Button(
+                    onClick = onRetry,
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("retry_issue_certificate_button")
+                ) {
+                    Text("Retry")
+                }
+            }
         }
     }
 }
@@ -1113,7 +1210,7 @@ fun VisitWebsiteFooterBanner(
     val context = LocalContext.current
     val label = stringResource(id = R.string.visit_website_here_label)
     val hostLink = stringResource(id = R.string.official_website_host)
-    val targetUrl = QrAndPdfGenerator.OFFICIAL_WEBSITE_URL
+    val targetUrl = "https://debelsictsolutions.com.ng"
     val shape = if (compact) RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp) else RoundedCornerShape(14.dp)
 
     val statementAnnotated = remember(label, hostLink) {

@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -45,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -59,6 +61,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.security.AppSecurityHardening
 import com.example.data.model.Academy
 import com.example.data.model.Course
@@ -78,15 +81,19 @@ import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.EmeraldVerified
 import com.example.ui.theme.SubtlePurple
 import com.example.ui.viewmodel.AcademyDashboardState
+import com.example.ui.viewmodel.ModularCourseController
+import com.example.util.AppUpdateChecker
 import com.example.util.ReceiptImageHelper
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
 
 private enum class AdminModule(val label: String) {
     OVERVIEW("Overview"),
-    LESSONS("Notes & Videos"),
+    MODULAR_STUDIO("Modules & AI Video"),
+    LESSONS("Legacy Notes"),
     EXAMS("Exam Builder"),
     LAB_PLANNER("Lab Planner"),
-    USERS("Students & Admin"),
+    USERS("Users & Roles"),
     ACADEMIES("Academies & Courses"),
     CERTIFICATES("Certificates"),
     FINANCE("Finance & Receipts"),
@@ -97,6 +104,7 @@ private enum class AdminModule(val label: String) {
 @Composable
 fun SuperAdminPortalScreen(
     state: AcademyDashboardState,
+    modular: ModularCourseController,
     observeQuestionsForExam: (String) -> Flow<List<ExamQuestion>>,
     onSeedCatalog: () -> Unit,
     onChangeAdminPassword: (
@@ -138,7 +146,8 @@ fun SuperAdminPortalScreen(
             }
 
             when (activeModule) {
-                AdminModule.OVERVIEW -> AdminOverviewTab(state, isNarrow, onSeedCatalog, onChangeAdminPassword)
+                AdminModule.OVERVIEW -> AdminOverviewTab(state, isNarrow, onSeedCatalog, onChangeAdminPassword, onUpsertCms)
+                AdminModule.MODULAR_STUDIO -> ModularCourseStudioScreen(state = state, modular = modular)
                 AdminModule.LESSONS -> AdminCurriculumLessonsTab(state, onSaveLesson)
                 AdminModule.EXAMS -> AdminExamBuilderTab(
                     state = state,
@@ -159,12 +168,14 @@ fun SuperAdminPortalScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AdminOverviewTab(
     state: AcademyDashboardState,
     isNarrow: Boolean,
     onSeedCatalog: () -> Unit,
-    onChangeAdminPassword: (String, String, String, (Boolean, String) -> Unit) -> Unit
+    onChangeAdminPassword: (String, String, String, (Boolean, String) -> Unit) -> Unit,
+    onUpsertCms: (String?, String, String, String, String, String) -> Unit
 ) {
     val totalRevenue = state.adminPayments.filter { it.status == "VERIFIED" }.sumOf { it.amountNgn }
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -361,6 +372,108 @@ private fun AdminOverviewTab(
                 }
             }
         }
+        item {
+            val context = LocalContext.current
+            val scope = rememberCoroutineScope()
+            var repoInput by remember(state.cmsContent) {
+                mutableStateOf(
+                    AppUpdateChecker.extractRepoOverrideFromCms(state.cmsContent)
+                        ?: AppUpdateChecker.getConfiguredGitHubRepo(context)
+                )
+            }
+            var checkingRepo by remember { mutableStateOf(false) }
+            var repoStatus by remember { mutableStateOf<String?>(null) }
+            var repoStatusOk by remember { mutableStateOf(true) }
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier.fillMaxWidth().testTag("admin_github_release_sync_card")
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Default.SystemUpdate, contentDescription = "GitHub release sync", tint = ElectricBlue)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("GitHub Release & Auto-Update Source", style = MaterialTheme.typography.titleMedium)
+                        }
+                        StatusBadge("v${BuildConfig.VERSION_NAME}", ElectricBlue)
+                    }
+                    Text(
+                        text = "Enter your public GitHub repository (owner/repo or URL) so every student device fetches Releases automatically without HTTP 404.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = repoInput,
+                        onValueChange = { repoInput = it },
+                        label = { Text("GitHub Repository (e.g. username/debels-tech-academy)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("admin_github_repo_input")
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                val clean = AppUpdateChecker.setConfiguredGitHubRepo(context, repoInput)
+                                if (clean == null) {
+                                    repoStatusOk = false
+                                    repoStatus = "Please enter a valid GitHub repo slug like owner/repository."
+                                } else {
+                                    repoInput = clean
+                                    onUpsertCms(
+                                        AppUpdateChecker.CMS_DOC_ID_GITHUB_REPO_CONFIG,
+                                        "ANNOUNCEMENT",
+                                        AppUpdateChecker.CMS_SLUG_GITHUB_REPO_CONFIG,
+                                        clean,
+                                        "GitHub Auto-Update Source",
+                                        "Synced official GitHub repository $clean for student release updates."
+                                    )
+                                    repoStatusOk = true
+                                    repoStatus = "Saved '$clean' & synced to Cloud Firestore for all students."
+                                }
+                            },
+                            modifier = Modifier.testTag("admin_save_github_repo_button")
+                        ) {
+                            Text("Save & Sync Repo")
+                        }
+                        OutlinedButton(
+                            enabled = !checkingRepo,
+                            onClick = {
+                                scope.launch {
+                                    checkingRepo = true
+                                    val clean = AppUpdateChecker.normalizeGitHubRepo(repoInput)
+                                    val catalog = AppUpdateChecker.fetchReleaseIssuesAndUpdates(
+                                        currentVersion = BuildConfig.VERSION_NAME,
+                                        context = context,
+                                        preferredRepo = clean,
+                                        cmsEntries = state.cmsContent
+                                    )
+                                    repoStatusOk = !catalog.isOfflineFallback
+                                    repoStatus = catalog.statusDetail
+                                    checkingRepo = false
+                                }
+                            },
+                            modifier = Modifier.testTag("admin_test_github_repo_button")
+                        ) {
+                            Text(if (checkingRepo) "Testing..." else "Test GitHub Releases")
+                        }
+                    }
+                    if (!repoStatus.isNullOrBlank()) {
+                        Text(
+                            text = repoStatus!!,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (repoStatusOk) EmeraldVerified else CrimsonAlert
+                        )
+                    }
+                }
+            }
+        }
         item { Text("Recent Contact Inquiries (${state.adminMessages.size})", style = MaterialTheme.typography.titleLarge) }
         items(state.adminMessages.take(5), key = { it.id.ifBlank { it.subject } }) { msg ->
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
@@ -406,7 +519,7 @@ private fun AdminUsersTab(
         }
         items(state.adminUsers, key = { it.email.lowercase().ifBlank { it.userId } }) { u ->
             val isOfficialAdmin = u.email.equals("debelstutorials@gmail.com", ignoreCase = true)
-            val displayRole = if (isOfficialAdmin) UserRole.SUPER_ADMIN.name else UserRole.STUDENT.name
+            val resolvedRole = if (isOfficialAdmin) UserRole.SUPER_ADMIN else UserRole.fromRaw(u.role)
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -419,15 +532,27 @@ private fun AdminUsersTab(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        StatusBadge("$displayRole / ${u.accountStatus}", if (u.accountStatus == "ACTIVE") EmeraldVerified else CrimsonAlert)
+                        StatusBadge("${resolvedRole.name} / ${u.accountStatus}", if (u.accountStatus == "ACTIVE") EmeraldVerified else CrimsonAlert)
                     }
                     if (!isOfficialAdmin && state.role == UserRole.SUPER_ADMIN) {
-                        OutlinedButton(
-                            onClick = {
-                                val nextStatus = if (u.accountStatus == "ACTIVE") "SUSPENDED" else "ACTIVE"
-                                onUpdateUserRole(u, UserRole.STUDENT.name, nextStatus)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(UserRole.STUDENT, UserRole.INSTRUCTOR, UserRole.ADMIN).forEach { targetRole ->
+                                FilterChip(
+                                    selected = resolvedRole == targetRole,
+                                    onClick = { onUpdateUserRole(u, targetRole.name, u.accountStatus) },
+                                    label = { Text(targetRole.name) }
+                                )
                             }
-                        ) { Text(if (u.accountStatus == "ACTIVE") "Suspend Student" else "Activate Student") }
+                            OutlinedButton(
+                                onClick = {
+                                    val nextStatus = if (u.accountStatus == "ACTIVE") "SUSPENDED" else "ACTIVE"
+                                    onUpdateUserRole(u, resolvedRole.name, nextStatus)
+                                }
+                            ) { Text(if (u.accountStatus == "ACTIVE") "Suspend" else "Activate") }
+                        }
                     }
                 }
             }

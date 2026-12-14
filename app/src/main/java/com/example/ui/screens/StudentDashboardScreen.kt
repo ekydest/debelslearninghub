@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -87,10 +88,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -102,6 +105,7 @@ import com.example.data.model.Course
 import com.example.data.model.Enrollment
 import com.example.data.model.PaymentRecord
 import com.example.data.remote.BankPaymentConfig
+import com.example.ui.components.CertificateIssuanceErrorBanner
 import com.example.ui.components.MoniepointBankDetailsCard
 import com.example.ui.components.QrCodePreview
 import com.example.ui.components.ReceiptPreviewDialog
@@ -111,6 +115,7 @@ import com.example.ui.theme.CrimsonAlert
 import com.example.ui.theme.DeepNavy
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.EmeraldVerified
+import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.SubtlePurple
 import com.example.ui.viewmodel.AcademyDashboardState
 import com.example.util.QrAndPdfGenerator
@@ -134,6 +139,7 @@ fun StudentDashboardScreen(
     onOpenUploadReceipt: (Course?) -> Unit,
     onResubmitReceipt: (PaymentRecord) -> Unit,
     onIssueFromVerifiedPayment: (PaymentRecord) -> Unit,
+    onRetryIssueCertificate: () -> Unit = {},
     onUpdateProfile: (String, String, String, String, String?, Boolean) -> Unit,
     onMarkNotificationRead: (String) -> Unit,
     releaseIssuesCatalog: com.example.util.ReleaseIssuesCatalog = com.example.util.AppUpdateChecker.bundledFallbackCatalog(),
@@ -185,7 +191,9 @@ fun StudentDashboardScreen(
                     onOpenCourseAtTab = onOpenCourseAtTab,
                     onEnrollCourse = onEnrollCourse,
                     onOpenCheckout = onOpenCertificationCheckout,
-                    onOpenUploadReceipt = onOpenUploadReceipt
+                    onOpenUploadReceipt = onOpenUploadReceipt,
+                    onIssueFromVerifiedPayment = onIssueFromVerifiedPayment,
+                    onRetryIssueCertificate = onRetryIssueCertificate
                 )
                 StudentTab.EXAMS -> ExamHistoryTabList(
                     state = state,
@@ -199,11 +207,14 @@ fun StudentDashboardScreen(
                     state = state,
                     onOpenUploadReceipt = { onOpenUploadReceipt(null) },
                     onResubmitReceipt = onResubmitReceipt,
-                    onIssueFromPayment = onIssueFromVerifiedPayment
+                    onIssueFromPayment = onIssueFromVerifiedPayment,
+                    onRetryIssueCertificate = onRetryIssueCertificate
                 )
                 StudentTab.CERTIFICATES -> CertificatesTabList(
                     state = state,
-                    onDownloadPdf = { cert -> QrAndPdfGenerator.shareCertificatePdf(context, cert) }
+                    onDownloadPdf = { cert -> QrAndPdfGenerator.shareCertificatePdf(context, cert) },
+                    onIssueFromPayment = onIssueFromVerifiedPayment,
+                    onRetryIssueCertificate = onRetryIssueCertificate
                 )
                 StudentTab.UPDATES -> AppUpdatesIssuesTabList(
                     catalog = releaseIssuesCatalog,
@@ -245,7 +256,9 @@ private fun StudentOverviewList(
     onOpenCourseAtTab: (Course, Int) -> Unit,
     onEnrollCourse: (Course) -> Unit,
     onOpenCheckout: (Course, Enrollment) -> Unit,
-    onOpenUploadReceipt: (Course?) -> Unit
+    onOpenUploadReceipt: (Course?) -> Unit,
+    onIssueFromVerifiedPayment: (PaymentRecord) -> Unit,
+    onRetryIssueCertificate: () -> Unit
 ) {
     val profile = state.profile
     val completedLessonsTotal = state.lessonProgress.count { it.completed }
@@ -416,6 +429,17 @@ private fun StudentOverviewList(
             }
         }
 
+        // Certificate issuance status / retry banner
+        if (state.isIssuingCertificate || !state.certificateIssuanceError.isNullOrBlank()) {
+            item {
+                CertificateIssuanceErrorBanner(
+                    errorMessage = state.certificateIssuanceError,
+                    isIssuing = state.isIssuingCertificate,
+                    onRetry = onRetryIssueCertificate
+                )
+            }
+        }
+
         // Enrolled Courses
         item {
             Text("Enrolled Courses & Progress", style = MaterialTheme.typography.titleLarge)
@@ -443,6 +467,38 @@ private fun StudentOverviewList(
             items(state.enrollments, key = { it.courseId }) { enr ->
                 val course = state.courses.firstOrNull { it.id == enr.courseId }
                 val hasCert = state.certificates.any { it.courseId == enr.courseId }
+                val userId = state.profile?.userId.orEmpty()
+                val modSummary = remember(course, state.modularState, state.customLessonsByCourse, userId) {
+                    if (course == null) null
+                    else {
+                        val custom = state.customLessonsByCourse[course.id].orEmpty()
+                        val legacy = com.example.data.seed.DefaultCatalog.lessonsByCourse[course.id].orEmpty()
+                        val mergedLessons = (legacy + custom).distinctBy { it.id }
+                        val mods = (state.modularState.modulesByCourse[course.id]?.takeIf { it.isNotEmpty() }
+                            ?: com.example.data.seed.ModularCurriculumMapper.defaultModulesForCourse(course, mergedLessons))
+                            .filter { it.published }
+                        val subs = (state.modularState.submodulesByCourse[course.id]?.takeIf { it.isNotEmpty() }
+                            ?: com.example.data.seed.ModularCurriculumMapper.defaultSubmodulesForCourse(course, mergedLessons))
+                            .filter { it.published }
+                        val subMap = mods.associate { m -> m.id to subs.filter { it.moduleId == m.id } }
+                        val progMap = state.modularState.submoduleProgressByUser[userId].orEmpty()
+                        val modComps = mods.associate { m ->
+                            m.id to com.example.domain.ModularProgressCalculator.computeModuleCompletion(
+                                userId = userId,
+                                module = m,
+                                submodules = subMap[m.id].orEmpty(),
+                                progressBySubmoduleId = progMap
+                            )
+                        }
+                        com.example.domain.ModularProgressCalculator.computeCourseProgressSummary(
+                            modules = mods,
+                            submodulesByModule = subMap,
+                            progressBySubmoduleId = progMap,
+                            moduleCompletions = modComps
+                        )
+                    }
+                }
+                val displayPercent = maxOf(enr.progressPercent, modSummary?.overallPercent ?: 0L)
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
@@ -452,16 +508,20 @@ private fun StudentOverviewList(
                         ) {
                             Text(enr.courseTitle, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                             StatusBadge(
-                                text = if (hasCert) "CERTIFIED" else if (enr.certEligible) "ELIGIBLE" else "${enr.progressPercent}%",
+                                text = if (hasCert) "CERTIFIED" else if (enr.certEligible) "ELIGIBLE" else "$displayPercent%",
                                 color = if (hasCert || enr.certEligible) EmeraldVerified else ElectricBlue
                             )
                         }
                         LinearProgressIndicator(
-                            progress = { (enr.progressPercent / 100f).coerceIn(0f, 1f) },
+                            progress = { (displayPercent / 100f).coerceIn(0f, 1f) },
                             modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape)
                         )
                         Text(
-                            text = "Lessons: ${enr.completedLessonsCount}/${enr.totalLessonsCount} • Labs: ${enr.completedLabIds.size} • Exam: ${if (enr.examPassed) "Passed (${enr.bestExamScore}%)" else "Pending"}",
+                            text = if (modSummary != null && modSummary.totalModules > 0) {
+                                "Modules: ${modSummary.completedModules}/${modSummary.totalModules} • Submodules: ${modSummary.completedSubmodules}/${modSummary.totalSubmodules} • Exam: ${if (enr.examPassed) "Passed (${enr.bestExamScore}%)" else "Pending"}"
+                            } else {
+                                "Lessons: ${enr.completedLessonsCount}/${enr.totalLessonsCount} • Labs: ${enr.completedLabIds.size} • Exam: ${if (enr.examPassed) "Passed (${enr.bestExamScore}%)" else "Pending"}"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -477,7 +537,7 @@ private fun StudentOverviewList(
                                 ) {
                                     Icon(Icons.Default.MenuBook, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Lessons")
+                                    Text("Modules")
                                 }
                                 OutlinedButton(
                                     onClick = { onOpenCourseAtTab(course, 1) },
@@ -496,16 +556,29 @@ private fun StudentOverviewList(
                                     Text(if (enr.examPassed) "Exam (${enr.bestExamScore}%)" else "Take Exam")
                                 }
                                 if (!hasCert) {
+                                    val verifiedPayment = state.payments.firstOrNull {
+                                        it.courseId == course.id && it.status == "VERIFIED" && it.verifiedOnBackend
+                                    }
                                     OutlinedButton(
                                         onClick = {
-                                            if (enr.certEligible) onOpenCheckout(course, enr)
-                                            else onOpenUploadReceipt(course)
+                                            when {
+                                                enr.certEligible && verifiedPayment != null -> onIssueFromVerifiedPayment(verifiedPayment)
+                                                enr.certEligible -> onOpenCheckout(course, enr)
+                                                else -> onOpenUploadReceipt(course)
+                                            }
                                         },
+                                        enabled = !state.isIssuingCertificate,
                                         modifier = Modifier.testTag("pay_cert_${course.id}")
                                     ) {
                                         Icon(Icons.Default.WorkspacePremium, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(4.dp))
-                                        Text(if (enr.certEligible) "Claim Certificate" else "Upload Receipt")
+                                        Text(
+                                            when {
+                                                enr.certEligible && verifiedPayment != null -> "Issue Certificate"
+                                                enr.certEligible -> "Claim Certificate"
+                                                else -> "Upload Receipt"
+                                            }
+                                        )
                                     }
                                 }
                             }
@@ -563,9 +636,18 @@ private fun MetricMiniCard(label: String, value: String, color: Color, modifier:
 @Composable
 private fun CertificatesTabList(
     state: AcademyDashboardState,
-    onDownloadPdf: (CertificateRecord) -> Unit
+    onDownloadPdf: (CertificateRecord) -> Unit,
+    onIssueFromPayment: (PaymentRecord) -> Unit,
+    onRetryIssueCertificate: () -> Unit
 ) {
     var inspectedCert by remember { mutableStateOf<CertificateRecord?>(null) }
+    val pendingReadyPayments = remember(state.payments, state.enrollments, state.certificates) {
+        state.payments.filter { pay ->
+            val enr = state.enrollments.firstOrNull { it.courseId == pay.courseId }
+            val hasCert = state.certificates.any { it.courseId == pay.courseId && it.verifyUrl.isNotBlank() }
+            pay.status == "VERIFIED" && pay.verifiedOnBackend && enr?.certEligible == true && !hasCert
+        }
+    }
 
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item {
@@ -575,6 +657,36 @@ private fun CertificatesTabList(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+        if (state.isIssuingCertificate || !state.certificateIssuanceError.isNullOrBlank()) {
+            item {
+                CertificateIssuanceErrorBanner(
+                    errorMessage = state.certificateIssuanceError,
+                    isIssuing = state.isIssuingCertificate,
+                    onRetry = onRetryIssueCertificate
+                )
+            }
+        }
+        if (pendingReadyPayments.isNotEmpty()) {
+            items(pendingReadyPayments, key = { "ready_${it.reference}" }) { pay ->
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(pay.courseTitle, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Course completed and payment verified. Tap below to issue your official certificate.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Button(
+                            onClick = { onIssueFromPayment(pay) },
+                            enabled = !state.isIssuingCertificate,
+                            modifier = Modifier.fillMaxWidth().testTag("certs_tab_issue_${pay.reference}")
+                        ) {
+                            Text("Issue Certificate")
+                        }
+                    }
+                }
+            }
         }
         if (state.certificates.isEmpty()) {
             item {
@@ -702,9 +814,11 @@ private fun CertificatesTabList(
                             color = if (valid) EmeraldVerified else CrimsonAlert
                         )
 
-                        QrCodePreview(verificationCode = cert.verificationCode)
+                        QrCodePreview(
+                            certificateCode = cert.certificateNumber,
+                            verifyUrl = cert.verifyUrl
+                        )
 
-                        val certContext = LocalContext.current
                         FlowRow(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -731,14 +845,6 @@ private fun CertificatesTabList(
                                 Text("Download PDF")
                             }
                         }
-                        TextButton(
-                            onClick = { QrAndPdfGenerator.openWebsiteVerification(certContext, cert.verificationCode) },
-                            modifier = Modifier.fillMaxWidth().testTag("verify_online_${cert.certificateNumber}")
-                        ) {
-                            Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Verify at debelsictsolutions.com.ng")
-                        }
                     }
                 }
             }
@@ -761,14 +867,18 @@ private fun UniversityDegreeCertificateDialog(
     onDismiss: () -> Unit,
     onDownloadPdf: () -> Unit
 ) {
+    val dialogContext = LocalContext.current
     val navyDark = Color(0xFF0A192F)
     val navyRich = Color(0xFF132D54)
     val burnishedGold = Color(0xFFB8860B)
     val brightGold = Color(0xFFD4AF37)
     val crimsonSeal = Color(0xFF7F1D1D)
     val parchment = Color(0xFFFCF8EE)
-    val verifyUrl = remember(cert.verificationCode) { QrAndPdfGenerator.verificationUrlFor(cert.verificationCode) }
-    val qrBitmap = remember(verifyUrl) { QrAndPdfGenerator.generateQrBitmap(verifyUrl, 220) }
+    val verifyUrl = remember(cert.verifyUrl) { cert.verifyUrl.trim() }
+    val qrBitmap = remember(verifyUrl, cert.certificateNumber) {
+        val qrContent = verifyUrl.ifBlank { cert.certificateNumber.trim() }
+        if (qrContent.isNotBlank()) QrAndPdfGenerator.generateQrBitmap(qrContent, 220) else null
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -1000,18 +1110,61 @@ private fun UniversityDegreeCertificateDialog(
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Box(
                                     modifier = Modifier
-                                        .size(72.dp)
+                                        .size(76.dp)
                                         .background(Color.White)
                                         .border(1.5.dp, burnishedGold)
+                                        .clickable(enabled = verifyUrl.isNotBlank()) {
+                                            QrAndPdfGenerator.openVerifyUrl(dialogContext, verifyUrl)
+                                        }
                                         .padding(4.dp)
                                 ) {
-                                    Image(
-                                        bitmap = qrBitmap.asImageBitmap(),
-                                        contentDescription = "Diploma verification QR",
-                                        modifier = Modifier.fillMaxSize()
-                                    )
+                                    if (qrBitmap != null) {
+                                        Image(
+                                            bitmap = qrBitmap.asImageBitmap(),
+                                            contentDescription = "Diploma verification QR",
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
                                 }
-                                Text("Scan to Verify", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = navyDark)
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Verify this certificate",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = navyDark,
+                                    textAlign = TextAlign.Center
+                                )
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier
+                                        .widthIn(max = 180.dp)
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .clickable(enabled = verifyUrl.isNotBlank(), role = Role.Button) {
+                                            QrAndPdfGenerator.openVerifyUrl(dialogContext, verifyUrl)
+                                        }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                                        .testTag("diploma_verify_this_certificate_link")
+                                ) {
+                                    Text(
+                                        text = cert.certificateNumber,
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 8.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = ElectricBlue,
+                                        textDecoration = if (verifyUrl.isNotBlank()) TextDecoration.Underline else TextDecoration.None,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    if (verifyUrl.isNotBlank()) {
+                                        Text(
+                                            text = verifyUrl,
+                                            fontSize = 7.5.sp,
+                                            lineHeight = 10.sp,
+                                            color = ElectricBlue,
+                                            textDecoration = TextDecoration.Underline,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -1019,7 +1172,6 @@ private fun UniversityDegreeCertificateDialog(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                val dialogContext = LocalContext.current
                 FlowRow(
                     modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1032,7 +1184,8 @@ private fun UniversityDegreeCertificateDialog(
                         Text("Close", color = Color.White)
                     }
                     OutlinedButton(
-                        onClick = { QrAndPdfGenerator.openWebsiteVerification(dialogContext, cert.verificationCode) },
+                        onClick = { QrAndPdfGenerator.openVerifyUrl(dialogContext, verifyUrl) },
+                        enabled = verifyUrl.isNotBlank(),
                         modifier = Modifier.weight(1f).testTag("verify_diploma_website_button")
                     ) {
                         Icon(Icons.Default.Public, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
@@ -1162,12 +1315,22 @@ private fun PaymentHistoryTabList(
     state: AcademyDashboardState,
     onOpenUploadReceipt: () -> Unit,
     onResubmitReceipt: (PaymentRecord) -> Unit,
-    onIssueFromPayment: (PaymentRecord) -> Unit
+    onIssueFromPayment: (PaymentRecord) -> Unit,
+    onRetryIssueCertificate: () -> Unit
 ) {
     var previewPayment by remember { mutableStateOf<PaymentRecord?>(null) }
 
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Text("Payments & Receipt Upload (NGN)", style = MaterialTheme.typography.headlineMedium) }
+        if (state.isIssuingCertificate || !state.certificateIssuanceError.isNullOrBlank()) {
+            item {
+                CertificateIssuanceErrorBanner(
+                    errorMessage = state.certificateIssuanceError,
+                    isIssuing = state.isIssuingCertificate,
+                    onRetry = onRetryIssueCertificate
+                )
+            }
+        }
         item { MoniepointBankDetailsCard() }
 
         // Always-available Payment Receipt Upload Space
@@ -1308,6 +1471,7 @@ private fun PaymentHistoryTabList(
                             if (pay.status == "VERIFIED" && pay.verifiedOnBackend && !alreadyIssued) {
                                 Button(
                                     onClick = { onIssueFromPayment(pay) },
+                                    enabled = !state.isIssuingCertificate,
                                     modifier = Modifier.testTag("issue_from_payment_${pay.reference}")
                                 ) {
                                     Text("Generate Digital Certificate")
@@ -1363,6 +1527,11 @@ private fun AppUpdatesIssuesTabList(
                                 "Installed Build: v${com.example.BuildConfig.VERSION_NAME}",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = Color.White
+                            )
+                            Text(
+                                "Source: github.com/${catalog.activeRepository}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFCBD5E1)
                             )
                             Text(
                                 catalog.statusDetail,

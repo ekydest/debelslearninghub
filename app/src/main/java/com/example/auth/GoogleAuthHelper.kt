@@ -2,9 +2,11 @@ package com.example.auth
 
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.util.Log
+import com.example.R
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -42,6 +44,7 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Co
 import com.google.firebase.Firebase
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -93,7 +96,7 @@ fun attemptAutoSignIn(
 
     scope.launch {
         try {
-            val activity = context as? Activity ?: run {
+            val activity = context.findActivity() ?: run {
                 onUnauthenticated()
                 return@launch
             }
@@ -116,6 +119,8 @@ fun attemptAutoSignIn(
             } else {
                 onUnauthenticated()
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (_: Throwable) {
             onUnauthenticated()
         }
@@ -198,7 +203,7 @@ fun onGoogleSignInClicked(
         return
     }
 
-    val activity = context as? Activity
+    val activity = context.findActivity()
     if (activity == null) {
         onAuthError("Google Sign-In requires an active screen context.")
         return
@@ -211,6 +216,8 @@ fun onGoogleSignInClicked(
                     .addCredentialOption(GetSignInWithGoogleOption.Builder(serverClientId = clientId).build())
                     .build()
                 credentialManager.getCredential(activity, primaryRequest).credential
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (cancel: GetCredentialCancellationException) {
                 throw cancel
             } catch (_: GetCredentialException) {
@@ -245,6 +252,8 @@ fun onGoogleSignInClicked(
             } else {
                 onAuthError("Unsupported credential type returned. Please try again or use Email & Password.")
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: GetCredentialCancellationException) {
             Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}")
             onAuthCancelled()
@@ -284,8 +293,13 @@ fun signOutUser(
     }
 }
 
-private fun resolveDefaultWebClientId(context: Context): String? {
-    val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
-    if (resId == 0) return null
-    return runCatching { context.getString(resId) }.getOrNull()?.takeIf { it.isNotBlank() }
+private tailrec fun Context?.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
+
+private fun resolveDefaultWebClientId(context: Context): String? =
+    runCatching { context.getString(R.string.default_web_client_id) }
+        .getOrNull()
+        ?.takeIf { it.isNotBlank() }

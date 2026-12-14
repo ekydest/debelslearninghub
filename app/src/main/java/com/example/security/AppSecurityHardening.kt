@@ -44,6 +44,7 @@ object AppSecurityHardening {
 
     private val TRUSTED_GITHUB_HOSTS = setOf(
         "github.com",
+        "www.github.com",
         "api.github.com",
         "objects.githubusercontent.com",
         "release-assets.githubusercontent.com",
@@ -200,6 +201,17 @@ object AppSecurityHardening {
         val host = uri.host?.lowercase()?.trimEnd('.') ?: return false
         if (host.isBlank() || host == "localhost" || isIpLiteral(host)) return false
         return host == "debelsictsolutions.com.ng" || host == "www.debelsictsolutions.com.ng"
+    }
+
+    fun verifyTrustedHttpsUrl(rawUrl: String): Boolean {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isBlank()) return false
+        val uri = runCatching { URI(trimmed) }.getOrNull() ?: return false
+        if (!uri.scheme.equals("https", ignoreCase = true)) return false
+        if (!uri.userInfo.isNullOrBlank()) return false
+        val host = uri.host?.lowercase()?.trimEnd('.') ?: return false
+        if (host.isBlank() || host == "localhost" || isIpLiteral(host)) return false
+        return host.contains('.')
     }
 
     private fun isIpLiteral(host: String): Boolean {

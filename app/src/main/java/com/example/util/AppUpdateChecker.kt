@@ -9,6 +9,8 @@ import android.provider.Settings
 import android.util.Log
 import androidx.core.content.FileProvider
 import com.example.BuildConfig
+import com.example.R
+import com.example.data.model.CmsContent
 import com.example.security.AppSecurityHardening
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -46,7 +48,8 @@ data class ReleaseIssuesCatalog(
     val entries: List<ReleaseIssueEntry>,
     val latestUpdate: ReleaseInfo?,
     val isOfflineFallback: Boolean,
-    val statusDetail: String
+    val statusDetail: String,
+    val activeRepository: String = BuildConfig.GITHUB_REPOSITORY
 )
 
 sealed interface ApkDownloadResult {
@@ -62,15 +65,143 @@ sealed interface ApkInstallDispatchResult {
 }
 
 object AppUpdateChecker {
-    private const val GITHUB_RELEASES_API = "https://api.github.com/repos/destinyabels/debels-tech-academy/releases/latest"
-    private const val GITHUB_RELEASES_LIST_API = "https://api.github.com/repos/destinyabels/debels-tech-academy/releases?per_page=8"
-    private const val GITHUB_RELEASES_PAGE = "https://github.com/destinyabels/debels-tech-academy/releases"
+    const val CMS_SLUG_GITHUB_REPO_CONFIG = "github-repo-config"
+    const val CMS_DOC_ID_GITHUB_REPO_CONFIG = "cms_github_repo_config"
+    const val CMS_SLUG_APP_RELEASE_PREFIX = "app-release-"
+
     private const val UPDATE_PREFS = "debels_app_updater_prefs"
     private const val KEY_LAST_CHECK_MS = "last_auto_check_ms"
     private const val KEY_SKIPPED_VERSION = "skipped_version_name"
+    private const val KEY_CONFIGURED_REPO = "configured_github_repo"
     private const val MIN_AUTO_CHECK_INTERVAL_MS = 15L * 60L * 1000L // 15 minutes on resume
     private const val MAX_APK_BYTES = 250L * 1024L * 1024L // 250 MB safety cap
     private const val MIN_APK_BYTES = 100L * 1024L // 100 KB sanity minimum
+    private const val MAX_REDIRECTS = 8
+
+    private val FALLBACK_REPO_CANDIDATES = listOf(
+        "destinyabels/debels-tech-academy",
+        "destinyabels/debels-tech-academy-android",
+        "debelstutorials/debels-tech-academy"
+    )
+
+    private val REPO_SLUG_REGEX = Regex("^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
+
+    fun normalizeGitHubRepo(raw: String?): String? {
+        val cleaned = raw?.trim().orEmpty()
+            .removePrefix("https://github.com/")
+            .removePrefix("http://github.com/")
+            .removePrefix("https://www.github.com/")
+            .removePrefix("https://api.github.com/repos/")
+            .trim('/')
+            .substringBefore("/releases")
+            .substringBefore("/tags")
+            .removeSuffix(".git")
+            .trim()
+        return cleaned.takeIf { REPO_SLUG_REGEX.matches(it) }
+    }
+
+    fun getConfiguredGitHubRepo(context: Context): String {
+        val saved = runCatching {
+            context.applicationContext
+                .getSharedPreferences(UPDATE_PREFS, Context.MODE_PRIVATE)
+                .getString(KEY_CONFIGURED_REPO, null)
+        }.getOrNull()?.let(::normalizeGitHubRepo)
+        if (!saved.isNullOrBlank()) return saved
+
+        val buildRepo = normalizeGitHubRepo(BuildConfig.GITHUB_REPOSITORY)
+        if (!buildRepo.isNullOrBlank()) return buildRepo
+
+        val resRepo = runCatching {
+            normalizeGitHubRepo(context.getString(R.string.github_repository))
+        }.getOrNull()
+        return resRepo ?: FALLBACK_REPO_CANDIDATES.first()
+    }
+
+    fun setConfiguredGitHubRepo(context: Context, rawRepo: String?): String? {
+        val prefs = context.applicationContext.getSharedPreferences(UPDATE_PREFS, Context.MODE_PRIVATE)
+        val normalized = normalizeGitHubRepo(rawRepo)
+        if (normalized == null) {
+            prefs.edit().remove(KEY_CONFIGURED_REPO).apply()
+            return null
+        }
+        prefs.edit().putString(KEY_CONFIGURED_REPO, normalized).apply()
+        return normalized
+    }
+
+    fun resolveCandidateRepos(context: Context? = null, preferredRepo: String? = null): List<String> {
+        val candidates = LinkedHashSet<String>()
+        normalizeGitHubRepo(preferredRepo)?.let(candidates::add)
+        if (context != null) {
+            candidates.add(getConfiguredGitHubRepo(context))
+            runCatching { normalizeGitHubRepo(context.getString(R.string.github_repository)) }
+                .getOrNull()?.let(candidates::add)
+        }
+        normalizeGitHubRepo(BuildConfig.GITHUB_REPOSITORY)?.let(candidates::add)
+        FALLBACK_REPO_CANDIDATES.forEach(candidates::add)
+        return candidates.toList()
+    }
+
+    fun extractRepoOverrideFromCms(cmsContent: List<CmsContent>): String? {
+        val item = cmsContent.firstOrNull {
+            it.published && it.slug.equals(CMS_SLUG_GITHUB_REPO_CONFIG, ignoreCase = true)
+        } ?: return null
+        return normalizeGitHubRepo(item.title) ?: normalizeGitHubRepo(item.subtitle)
+    }
+
+    fun parseCmsReleaseEntries(
+        cmsContent: List<CmsContent>,
+        currentVersion: String = BuildConfig.VERSION_NAME
+    ): List<ReleaseIssueEntry> {
+        val currentClean = currentVersion.removePrefix("v").trim()
+        return cmsContent
+            .filter {
+                it.published && it.slug.startsWith(CMS_SLUG_APP_RELEASE_PREFIX, ignoreCase = true)
+            }
+            .mapNotNull { item ->
+                val rawTag = item.slug.removePrefix(CMS_SLUG_APP_RELEASE_PREFIX).trim()
+                    .ifBlank { item.title.trim() }
+                val versionClean = rawTag.removePrefix("v").removePrefix("V").trim()
+                if (versionClean.isBlank() || !versionClean.first().isDigit()) return@mapNotNull null
+                val tagName = if (rawTag.startsWith("v", ignoreCase = true)) rawTag else "v$versionClean"
+                val candidateUrl = item.subtitle.trim()
+                val isTrustedDirect = candidateUrl.endsWith(".apk", ignoreCase = true) &&
+                    (AppSecurityHardening.verifyTrustedGitHubUrl(candidateUrl) ||
+                        AppSecurityHardening.verifyOfficialWebsiteUrl(candidateUrl))
+                val isTrustedPage = AppSecurityHardening.verifyTrustedGitHubUrl(candidateUrl) ||
+                    AppSecurityHardening.verifyOfficialWebsiteUrl(candidateUrl)
+                val fallbackPage = "https://github.com/${normalizeGitHubRepo(BuildConfig.GITHUB_REPOSITORY) ?: FALLBACK_REPO_CANDIDATES.first()}/releases"
+                val safeUrl = if (isTrustedPage) candidateUrl else fallbackPage
+                val isNewer = isVersionGreater(versionClean, currentClean)
+                val isCurrent = versionClean.equals(currentClean, ignoreCase = true)
+                val releaseInfo = ReleaseInfo(
+                    versionName = versionClean,
+                    tagName = tagName,
+                    releaseNotes = item.body.ifBlank { "Cloud-published update v$versionClean." }.trim(),
+                    downloadUrl = safeUrl,
+                    htmlPageUrl = if (isTrustedPage && !isTrustedDirect) safeUrl else fallbackPage,
+                    assetName = if (isTrustedDirect) safeUrl.substringAfterLast('/') else "",
+                    assetSizeBytes = 0L,
+                    isDirectApk = isTrustedDirect
+                )
+                ReleaseIssueEntry(
+                    versionName = versionClean,
+                    tagName = tagName,
+                    title = item.title.ifBlank { "Debels Tech Academy $tagName" },
+                    summaryNotes = releaseInfo.releaseNotes,
+                    publishedAt = "Cloud Sync",
+                    isNewerThanInstalled = isNewer,
+                    isCurrentVersion = isCurrent,
+                    releaseInfo = releaseInfo
+                )
+            }
+            .sortedWith { a, b ->
+                when {
+                    isVersionGreater(a.versionName, b.versionName) -> -1
+                    isVersionGreater(b.versionName, a.versionName) -> 1
+                    else -> 0
+                }
+            }
+    }
 
     fun shouldAutoCheckOnResume(context: Context): Boolean {
         val prefs = context.applicationContext.getSharedPreferences(UPDATE_PREFS, Context.MODE_PRIVATE)
@@ -105,19 +236,22 @@ object AppUpdateChecker {
             .apply()
     }
 
-    fun parseSingleReleaseJson(json: JSONObject): ReleaseInfo? {
+    fun parseSingleReleaseJson(json: JSONObject, repoSlug: String = BuildConfig.GITHUB_REPOSITORY): ReleaseInfo? {
         if (json.optBoolean("draft", false) || json.optBoolean("prerelease", false)) {
             return null
         }
         val tagName = json.optString("tag_name").trim()
         if (tagName.isBlank()) return null
 
+        val cleanRepo = normalizeGitHubRepo(repoSlug) ?: FALLBACK_REPO_CANDIDATES.first()
+        val defaultReleasesPage = "https://github.com/$cleanRepo/releases"
+
         val releaseNotes = json.optString("body")
-            .ifBlank { "New features, certificate improvements, and security updates available." }
+            .ifBlank { "New features, modular AI lessons, and security updates available." }
             .trim()
 
-        val rawPageUrl = json.optString("html_url").ifBlank { GITHUB_RELEASES_PAGE }
-        val safePageUrl = if (AppSecurityHardening.verifyTrustedGitHubUrl(rawPageUrl)) rawPageUrl else GITHUB_RELEASES_PAGE
+        val rawPageUrl = json.optString("html_url").ifBlank { defaultReleasesPage }
+        val safePageUrl = if (AppSecurityHardening.verifyTrustedGitHubUrl(rawPageUrl)) rawPageUrl else defaultReleasesPage
 
         var bestApkUrl: String? = null
         var bestApkName = ""
@@ -141,7 +275,7 @@ object AppUpdateChecker {
             }
         }
 
-        val remoteVersion = tagName.removePrefix("v").trim()
+        val remoteVersion = tagName.removePrefix("v").removePrefix("V").trim()
         return ReleaseInfo(
             versionName = remoteVersion,
             tagName = tagName,
@@ -154,13 +288,17 @@ object AppUpdateChecker {
         )
     }
 
-    fun parseReleaseIssuesJson(rawArrayJson: String, currentVersion: String = BuildConfig.VERSION_NAME): List<ReleaseIssueEntry> {
+    fun parseReleaseIssuesJson(
+        rawArrayJson: String,
+        currentVersion: String = BuildConfig.VERSION_NAME,
+        repoSlug: String = BuildConfig.GITHUB_REPOSITORY
+    ): List<ReleaseIssueEntry> {
         val currentClean = currentVersion.removePrefix("v").trim()
         val arr = runCatching { JSONArray(rawArrayJson) }.getOrNull() ?: return emptyList()
         val list = mutableListOf<ReleaseIssueEntry>()
         for (i in 0 until arr.length()) {
             val obj = arr.optJSONObject(i) ?: continue
-            val info = parseSingleReleaseJson(obj) ?: continue
+            val info = parseSingleReleaseJson(obj, repoSlug) ?: continue
             val title = obj.optString("name").ifBlank { "Debels Tech Academy ${info.tagName}" }.trim()
             val publishedRaw = obj.optString("published_at").ifBlank { obj.optString("created_at") }.take(10)
             val isNewer = isVersionGreater(info.versionName, currentClean)
@@ -181,17 +319,108 @@ object AppUpdateChecker {
         return list
     }
 
-    fun bundledFallbackCatalog(currentVersion: String = BuildConfig.VERSION_NAME): ReleaseIssuesCatalog {
+    /**
+     * Parses GitHub's public `https://github.com/<owner>/<repo>/releases.atom` feed so release checks
+     * continue working even if `api.github.com` returns HTTP 403 unauthenticated rate-limit errors.
+     */
+    fun parseAtomReleasesXml(
+        atomXml: String,
+        repoSlug: String,
+        currentVersion: String = BuildConfig.VERSION_NAME
+    ): List<ReleaseIssueEntry> {
+        val cleanRepo = normalizeGitHubRepo(repoSlug) ?: return emptyList()
+        val currentClean = currentVersion.removePrefix("v").trim()
+        val entryRegex = Regex("""<entry>(.*?)</entry>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+        val titleRegex = Regex("""<title[^>]*>(.*?)</title>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+        val linkRegex = Regex("""<link[^>]*href="([^"]+)"[^>]*/?>""", RegexOption.IGNORE_CASE)
+        val updatedRegex = Regex("""<updated[^>]*>(.*?)</updated>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+        val contentRegex = Regex("""<content[^>]*>(.*?)</content>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+
+        val parsed = mutableListOf<ReleaseIssueEntry>()
+        for (match in entryRegex.findAll(atomXml)) {
+            val block = match.groupValues[1]
+            val rawLink = linkRegex.find(block)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+            val tagFromLink = rawLink.substringAfterLast('/', "").trim()
+            val rawTitle = decodeXmlEntities(titleRegex.find(block)?.groupValues?.getOrNull(1)?.trim().orEmpty())
+            val tagName = when {
+                tagFromLink.isNotBlank() && tagFromLink.any(Char::isDigit) -> tagFromLink
+                rawTitle.startsWith("v", ignoreCase = true) -> rawTitle.substringBefore(' ').trim()
+                else -> rawTitle.split(Regex("\\s+")).firstOrNull { it.any(Char::isDigit) }?.trim().orEmpty()
+            }
+            if (tagName.isBlank()) continue
+            val versionName = tagName.removePrefix("v").removePrefix("V").trim()
+            if (versionName.isBlank() || !versionName.first().isDigit()) continue
+
+            val safeHtmlUrl = if (AppSecurityHardening.verifyTrustedGitHubUrl(rawLink)) {
+                rawLink
+            } else {
+                "https://github.com/$cleanRepo/releases/tag/$tagName"
+            }
+            val rawContent = contentRegex.find(block)?.groupValues?.getOrNull(1).orEmpty()
+            val notes = decodeXmlEntities(rawContent)
+                .replace(Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE), "\n")
+                .replace(Regex("""</(p|li|h[1-6]|div)>""", RegexOption.IGNORE_CASE), "\n")
+                .replace(Regex("""<li[^>]*>""", RegexOption.IGNORE_CASE), "• ")
+                .replace(Regex("""<[^>]+>"""), "")
+                .replace(Regex("""\n{3,}"""), "\n\n")
+                .trim()
+                .ifBlank { "Debels Tech Academy $tagName release available on GitHub." }
+            val publishedDate = updatedRegex.find(block)?.groupValues?.getOrNull(1)?.trim()?.take(10).orEmpty()
+                .ifBlank { "Recent" }
+
+            val isNewer = isVersionGreater(versionName, currentClean)
+            val isCurrent = versionName.equals(currentClean, ignoreCase = true)
+            val info = ReleaseInfo(
+                versionName = versionName,
+                tagName = tagName,
+                releaseNotes = notes,
+                downloadUrl = safeHtmlUrl,
+                htmlPageUrl = safeHtmlUrl,
+                assetName = "",
+                assetSizeBytes = 0L,
+                isDirectApk = false
+            )
+            parsed.add(
+                ReleaseIssueEntry(
+                    versionName = versionName,
+                    tagName = tagName,
+                    title = rawTitle.ifBlank { "Debels Tech Academy $tagName" },
+                    summaryNotes = notes,
+                    publishedAt = publishedDate,
+                    isNewerThanInstalled = isNewer,
+                    isCurrentVersion = isCurrent,
+                    releaseInfo = info
+                )
+            )
+        }
+        return parsed
+    }
+
+    private fun decodeXmlEntities(input: String): String = input
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+
+    fun bundledFallbackCatalog(
+        currentVersion: String = BuildConfig.VERSION_NAME,
+        activeRepo: String = BuildConfig.GITHUB_REPOSITORY
+    ): ReleaseIssuesCatalog {
         val verClean = currentVersion.removePrefix("v").trim()
+        val cleanRepo = normalizeGitHubRepo(activeRepo) ?: FALLBACK_REPO_CANDIDATES.first()
+        val releasesPage = "https://github.com/$cleanRepo/releases"
         val fallbackEntry = ReleaseIssueEntry(
             versionName = verClean,
             tagName = "v$verClean",
             title = "Debels Tech Academy v$verClean",
             summaryNotes = """
-                • Locked Super Admin account ID across Email/Password and Google Sign-In
-                • Preserved all registered students, payments & certificates across updates
-                • Startup auto-update verification & Student Update Issues loader
-                • Official certificate verification via debelsictsolutions.com.ng
+                • Modular 3-Level Course Architecture (Courses → Modules → Submodules)
+                • Firebase AI Logic + App Check Lesson Script, Summary & Quiz Engine
+                • Automated Lesson-to-Video Studio (TTS narration + 960x544 slides + MP4)
+                • Resilient GitHub Release Auto-Updater & Cloud Release Sync ($cleanRepo)
+                • Locked Super Admin ID & Update-Safe Student Database Preservation
             """.trimIndent(),
             publishedAt = "Installed",
             isNewerThanInstalled = false,
@@ -200,8 +429,8 @@ object AppUpdateChecker {
                 versionName = verClean,
                 tagName = "v$verClean",
                 releaseNotes = "Installed build v$verClean.",
-                downloadUrl = GITHUB_RELEASES_PAGE,
-                htmlPageUrl = GITHUB_RELEASES_PAGE,
+                downloadUrl = releasesPage,
+                htmlPageUrl = releasesPage,
                 assetName = "",
                 assetSizeBytes = 0L,
                 isDirectApk = false
@@ -211,96 +440,301 @@ object AppUpdateChecker {
             entries = listOf(fallbackEntry),
             latestUpdate = null,
             isOfflineFallback = true,
-            statusDetail = "Tap 'Load Update Issues' with internet connected to fetch live release fixes."
+            statusDetail = "Tap 'Load Update Issues' with internet connected to fetch live release fixes.",
+            activeRepository = cleanRepo
         )
     }
 
     suspend fun fetchReleaseIssuesAndUpdates(
-        currentVersion: String = BuildConfig.VERSION_NAME
+        currentVersion: String = BuildConfig.VERSION_NAME,
+        context: Context? = null,
+        preferredRepo: String? = null,
+        cmsEntries: List<CmsContent> = emptyList()
     ): ReleaseIssuesCatalog = withContext(Dispatchers.IO) {
-        if (!AppSecurityHardening.verifyTrustedGitHubUrl(GITHUB_RELEASES_LIST_API)) {
-            return@withContext bundledFallbackCatalog(currentVersion)
+        val cmsRepoOverride = extractRepoOverrideFromCms(cmsEntries)
+        if (context != null && cmsRepoOverride != null) {
+            setConfiguredGitHubRepo(context, cmsRepoOverride)
+        }
+        val cmsReleaseEntries = parseCmsReleaseEntries(cmsEntries, currentVersion)
+        val candidates = resolveCandidateRepos(context, preferredRepo ?: cmsRepoOverride)
+        val primaryRepo = candidates.firstOrNull() ?: FALLBACK_REPO_CANDIDATES.first()
+
+        var lastHttpCode: Int? = null
+        var lastErrorMsg: String? = null
+
+        for (repo in candidates) {
+            val apiResult = fetchReleasesFromGitHubApi(repo, currentVersion)
+            when (apiResult) {
+                is RepoFetchOutcome.Found -> {
+                    val merged = mergeReleaseEntries(apiResult.entries, cmsReleaseEntries)
+                    val latestUpdate = merged.firstOrNull { it.isNewerThanInstalled }?.releaseInfo
+                    return@withContext ReleaseIssuesCatalog(
+                        entries = merged,
+                        latestUpdate = latestUpdate,
+                        isOfflineFallback = false,
+                        statusDetail = if (latestUpdate != null) {
+                            "New update v${latestUpdate.versionName} ready from $repo (${merged.size} releases loaded)."
+                        } else {
+                            "Connected to $repo (${merged.size} releases loaded). App v$currentVersion is up to date."
+                        },
+                        activeRepository = repo
+                    )
+                }
+                is RepoFetchOutcome.EmptyButReachable -> {
+                    val tagEntries = fetchTagsFallback(repo, currentVersion)
+                    if (tagEntries.isNotEmpty() || cmsReleaseEntries.isNotEmpty()) {
+                        val merged = mergeReleaseEntries(tagEntries, cmsReleaseEntries)
+                        val latestUpdate = merged.firstOrNull { it.isNewerThanInstalled }?.releaseInfo
+                        return@withContext ReleaseIssuesCatalog(
+                            entries = merged,
+                            latestUpdate = latestUpdate,
+                            isOfflineFallback = false,
+                            statusDetail = if (latestUpdate != null) {
+                                "Detected v${latestUpdate.versionName} tag on $repo."
+                            } else {
+                                "Connected to $repo. App v$currentVersion is up to date."
+                            },
+                            activeRepository = repo
+                        )
+                    }
+                }
+                is RepoFetchOutcome.HttpFailure -> {
+                    lastHttpCode = apiResult.code
+                    // Try public Atom feed when REST API returns 403 rate-limit or 404/error
+                    val atomEntries = fetchAtomFeedFallback(repo, currentVersion)
+                    if (atomEntries.isNotEmpty()) {
+                        val hydrated = hydrateAtomApkAsset(atomEntries, repo)
+                        val merged = mergeReleaseEntries(hydrated, cmsReleaseEntries)
+                        val latestUpdate = merged.firstOrNull { it.isNewerThanInstalled }?.releaseInfo
+                        return@withContext ReleaseIssuesCatalog(
+                            entries = merged,
+                            latestUpdate = latestUpdate,
+                            isOfflineFallback = false,
+                            statusDetail = if (latestUpdate != null) {
+                                "New update v${latestUpdate.versionName} loaded from $repo releases feed."
+                            } else {
+                                "Loaded ${merged.size} releases from $repo. App v$currentVersion is up to date."
+                            },
+                            activeRepository = repo
+                        )
+                    }
+                }
+                is RepoFetchOutcome.NetworkFailure -> {
+                    lastErrorMsg = apiResult.message
+                }
+            }
+        }
+
+        if (cmsReleaseEntries.isNotEmpty()) {
+            val latestCms = cmsReleaseEntries.firstOrNull { it.isNewerThanInstalled }?.releaseInfo
+            return@withContext ReleaseIssuesCatalog(
+                entries = cmsReleaseEntries,
+                latestUpdate = latestCms,
+                isOfflineFallback = false,
+                statusDetail = if (latestCms != null) {
+                    "Update v${latestCms.versionName} synced from Academy Cloud Release Feed."
+                } else {
+                    "Synced ${cmsReleaseEntries.size} release notes from Academy Cloud."
+                },
+                activeRepository = primaryRepo
+            )
+        }
+
+        val diagnostic = when {
+            lastHttpCode == 404 ->
+                "GitHub repo '$primaryRepo' returned HTTP 404 (make repository Public or publish Release v$currentVersion on GitHub). Showing bundled v$currentVersion notes."
+            lastHttpCode == 403 ->
+                "GitHub API rate limit reached (HTTP 403). Showing bundled v$currentVersion release notes."
+            lastHttpCode != null ->
+                "GitHub release check returned HTTP $lastHttpCode for $primaryRepo. Showing bundled v$currentVersion notes."
+            !lastErrorMsg.isNullOrBlank() ->
+                "Offline or GitHub unreachable ($lastErrorMsg)."
+            else ->
+                "Showing installed v$currentVersion release notes."
+        }
+        bundledFallbackCatalog(currentVersion, primaryRepo).copy(statusDetail = diagnostic)
+    }
+
+    private sealed interface RepoFetchOutcome {
+        data class Found(val entries: List<ReleaseIssueEntry>) : RepoFetchOutcome
+        data object EmptyButReachable : RepoFetchOutcome
+        data class HttpFailure(val code: Int) : RepoFetchOutcome
+        data class NetworkFailure(val message: String) : RepoFetchOutcome
+    }
+
+    private fun fetchReleasesFromGitHubApi(repo: String, currentVersion: String): RepoFetchOutcome {
+        val listUrl = "https://api.github.com/repos/$repo/releases?per_page=8"
+        if (!AppSecurityHardening.verifyTrustedGitHubUrl(listUrl)) {
+            return RepoFetchOutcome.NetworkFailure("Blocked untrusted URL")
         }
         var connection: HttpsURLConnection? = null
-        try {
-            val url = URL(GITHUB_RELEASES_LIST_API)
-            connection = (url.openConnection() as HttpsURLConnection).apply {
+        return try {
+            connection = (URL(listUrl).openConnection() as HttpsURLConnection).apply {
                 requestMethod = "GET"
                 setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
                 setRequestProperty("User-Agent", "DebelsTechAcademy-Android/${BuildConfig.VERSION_NAME}")
                 connectTimeout = 7000
                 readTimeout = 7000
             }
-            if (connection.responseCode == 200) {
-                val responseJson = connection.inputStream.bufferedReader().use { it.readText() }
-                val entries = parseReleaseIssuesJson(responseJson, currentVersion)
-                val latestUpdate = entries.firstOrNull { it.isNewerThanInstalled }?.releaseInfo
-                    ?: checkForUpdate(currentVersion)
-                if (entries.isEmpty()) {
-                    bundledFallbackCatalog(currentVersion).copy(
-                        latestUpdate = latestUpdate,
-                        isOfflineFallback = false,
-                        statusDetail = if (latestUpdate != null) {
-                            "Update v${latestUpdate.versionName} is ready to install on startup."
-                        } else {
-                            "You are running the latest version (v$currentVersion)."
-                        }
-                    )
-                } else {
-                    ReleaseIssuesCatalog(
-                        entries = entries,
-                        latestUpdate = latestUpdate,
-                        isOfflineFallback = false,
-                        statusDetail = if (latestUpdate != null) {
-                            "New update v${latestUpdate.versionName} detected (${entries.size} releases loaded)."
-                        } else {
-                            "Loaded ${entries.size} release issue changelogs. App v$currentVersion is up to date."
-                        }
-                    )
-                }
+            val code = connection.responseCode
+            if (code == 200) {
+                val body = connection.inputStream.bufferedReader().use { it.readText() }
+                val entries = parseReleaseIssuesJson(body, currentVersion, repo)
+                if (entries.isNotEmpty()) RepoFetchOutcome.Found(entries) else RepoFetchOutcome.EmptyButReachable
             } else {
-                bundledFallbackCatalog(currentVersion).copy(
-                    statusDetail = "Could not load remote release issues (HTTP ${connection.responseCode})."
-                )
+                RepoFetchOutcome.HttpFailure(code)
             }
         } catch (e: Exception) {
-            Log.w("AppUpdateChecker", "Failed to load release issues: ${e.message}")
-            bundledFallbackCatalog(currentVersion).copy(
-                statusDetail = "Offline or GitHub unreachable (${e.localizedMessage ?: "network error"})."
-            )
+            Log.w("AppUpdateChecker", "GitHub API fetch failed for $repo: ${e.message}")
+            RepoFetchOutcome.NetworkFailure(e.localizedMessage ?: "network error")
         } finally {
             connection?.disconnect()
         }
     }
 
-    suspend fun checkForUpdate(currentVersion: String = BuildConfig.VERSION_NAME): ReleaseInfo? = withContext(Dispatchers.IO) {
-        if (!AppSecurityHardening.verifyTrustedGitHubUrl(GITHUB_RELEASES_API)) return@withContext null
-        var connection: HttpsURLConnection? = null
-        try {
-            val url = URL(GITHUB_RELEASES_API)
-            connection = (url.openConnection() as HttpsURLConnection).apply {
+    private fun fetchTagsFallback(repo: String, currentVersion: String): List<ReleaseIssueEntry> {
+        val tagsUrl = "https://api.github.com/repos/$repo/tags?per_page=5"
+        if (!AppSecurityHardening.verifyTrustedGitHubUrl(tagsUrl)) return emptyList()
+        var conn: HttpsURLConnection? = null
+        return try {
+            conn = (URL(tagsUrl).openConnection() as HttpsURLConnection).apply {
                 requestMethod = "GET"
                 setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+                setRequestProperty("User-Agent", "DebelsTechAcademy-Android/${BuildConfig.VERSION_NAME}")
+                connectTimeout = 6000
+                readTimeout = 6000
+            }
+            if (conn.responseCode != 200) return emptyList()
+            val arr = JSONArray(conn.inputStream.bufferedReader().use { it.readText() })
+            val currentClean = currentVersion.removePrefix("v").trim()
+            val list = mutableListOf<ReleaseIssueEntry>()
+            for (i in 0 until arr.length()) {
+                val tagName = arr.optJSONObject(i)?.optString("name")?.trim().orEmpty()
+                val versionClean = tagName.removePrefix("v").removePrefix("V").trim()
+                if (versionClean.isBlank() || !versionClean.first().isDigit()) continue
+                val pageUrl = "https://github.com/$repo/releases/tag/$tagName"
+                val probedApk = probeDirectApkUrl(repo, tagName)
+                val info = ReleaseInfo(
+                    versionName = versionClean,
+                    tagName = tagName,
+                    releaseNotes = "Tagged release $tagName on GitHub ($repo).",
+                    downloadUrl = probedApk ?: pageUrl,
+                    htmlPageUrl = pageUrl,
+                    assetName = probedApk?.substringAfterLast('/').orEmpty(),
+                    assetSizeBytes = 0L,
+                    isDirectApk = probedApk != null
+                )
+                list.add(
+                    ReleaseIssueEntry(
+                        versionName = versionClean,
+                        tagName = tagName,
+                        title = "Debels Tech Academy $tagName",
+                        summaryNotes = info.releaseNotes,
+                        publishedAt = "GitHub Tag",
+                        isNewerThanInstalled = isVersionGreater(versionClean, currentClean),
+                        isCurrentVersion = versionClean.equals(currentClean, ignoreCase = true),
+                        releaseInfo = info
+                    )
+                )
+            }
+            list
+        } catch (_: Exception) {
+            emptyList()
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun fetchAtomFeedFallback(repo: String, currentVersion: String): List<ReleaseIssueEntry> {
+        val atomUrl = "https://github.com/$repo/releases.atom"
+        if (!AppSecurityHardening.verifyTrustedGitHubUrl(atomUrl)) return emptyList()
+        var conn: HttpsURLConnection? = null
+        return try {
+            conn = (URL(atomUrl).openConnection() as HttpsURLConnection).apply {
+                requestMethod = "GET"
+                setRequestProperty("Accept", "application/atom+xml, application/xml, text/xml")
                 setRequestProperty("User-Agent", "DebelsTechAcademy-Android/${BuildConfig.VERSION_NAME}")
                 connectTimeout = 7000
                 readTimeout = 7000
             }
-
-            if (connection.responseCode == 200) {
-                val responseJson = connection.inputStream.bufferedReader().use { it.readText() }
-                val json = JSONObject(responseJson)
-                val parsed = parseSingleReleaseJson(json) ?: return@withContext null
-                val currentClean = currentVersion.removePrefix("v").trim()
-                if (isVersionGreater(parsed.versionName, currentClean)) parsed else null
+            if (conn.responseCode == 200) {
+                val xml = conn.inputStream.bufferedReader().use { it.readText() }
+                parseAtomReleasesXml(xml, repo, currentVersion)
             } else {
-                null
+                emptyList()
             }
-        } catch (e: Exception) {
-            Log.w("AppUpdateChecker", "Failed to check for updates: ${e.message}")
-            null
+        } catch (_: Exception) {
+            emptyList()
         } finally {
-            connection?.disconnect()
+            conn?.disconnect()
         }
+    }
+
+    private fun hydrateAtomApkAsset(entries: List<ReleaseIssueEntry>, repo: String): List<ReleaseIssueEntry> {
+        val first = entries.firstOrNull() ?: return entries
+        if (!first.isNewerThanInstalled || first.releaseInfo.isDirectApk) return entries
+        val probed = probeDirectApkUrl(repo, first.tagName) ?: return entries
+        val updatedInfo = first.releaseInfo.copy(
+            downloadUrl = probed,
+            assetName = probed.substringAfterLast('/'),
+            isDirectApk = true
+        )
+        return listOf(first.copy(releaseInfo = updatedInfo)) + entries.drop(1)
+    }
+
+    private fun probeDirectApkUrl(repo: String, tagName: String): String? {
+        val candidates = listOf(
+            "https://github.com/$repo/releases/download/$tagName/debels-tech-academy-$tagName-release.apk",
+            "https://github.com/$repo/releases/download/$tagName/debels-tech-academy-$tagName.apk"
+        )
+        for (candidate in candidates) {
+            if (!AppSecurityHardening.verifyTrustedGitHubUrl(candidate)) continue
+            var conn: HttpsURLConnection? = null
+            try {
+                conn = (URL(candidate).openConnection() as HttpsURLConnection).apply {
+                    instanceFollowRedirects = false
+                    requestMethod = "HEAD"
+                    setRequestProperty("User-Agent", "DebelsTechAcademy-Android/${BuildConfig.VERSION_NAME}")
+                    connectTimeout = 4000
+                    readTimeout = 4000
+                }
+                val code = conn.responseCode
+                if (code == HttpURLConnection.HTTP_OK || code in 300..399) {
+                    return candidate
+                }
+            } catch (_: Exception) {
+                // Ignore probe failure and continue
+            } finally {
+                conn?.disconnect()
+            }
+        }
+        return null
+    }
+
+    private fun mergeReleaseEntries(
+        primary: List<ReleaseIssueEntry>,
+        secondary: List<ReleaseIssueEntry>
+    ): List<ReleaseIssueEntry> {
+        if (secondary.isEmpty()) return primary
+        val map = LinkedHashMap<String, ReleaseIssueEntry>()
+        primary.forEach { map[it.versionName] = it }
+        secondary.forEach { entry ->
+            val existing = map[entry.versionName]
+            if (existing == null || (!existing.releaseInfo.isDirectApk && entry.releaseInfo.isDirectApk)) {
+                map[entry.versionName] = entry
+            }
+        }
+        return map.values.toList()
+    }
+
+    suspend fun checkForUpdate(
+        currentVersion: String = BuildConfig.VERSION_NAME,
+        context: Context? = null
+    ): ReleaseInfo? = withContext(Dispatchers.IO) {
+        val catalog = fetchReleaseIssuesAndUpdates(currentVersion = currentVersion, context = context)
+        catalog.latestUpdate
     }
 
     suspend fun downloadVerifiedApk(
@@ -308,7 +742,9 @@ object AppUpdateChecker {
         releaseInfo: ReleaseInfo,
         onProgress: (Float) -> Unit
     ): ApkDownloadResult = withContext(Dispatchers.IO) {
-        if (!releaseInfo.isDirectApk || !AppSecurityHardening.verifyTrustedGitHubUrl(releaseInfo.downloadUrl)) {
+        val trustedDownload = AppSecurityHardening.verifyTrustedGitHubUrl(releaseInfo.downloadUrl) ||
+            AppSecurityHardening.verifyOfficialWebsiteUrl(releaseInfo.downloadUrl)
+        if (!releaseInfo.isDirectApk || !trustedDownload) {
             return@withContext ApkDownloadResult.InvalidApk("Untrusted or non-APK download URL.")
         }
 
@@ -327,14 +763,16 @@ object AppUpdateChecker {
         var activeConn: HttpsURLConnection? = null
 
         try {
-            while (redirects < 6) {
-                if (!AppSecurityHardening.verifyTrustedGitHubUrl(currentUrl)) {
+            while (redirects < MAX_REDIRECTS) {
+                val trustedRedirect = AppSecurityHardening.verifyTrustedGitHubUrl(currentUrl) ||
+                    AppSecurityHardening.verifyOfficialWebsiteUrl(currentUrl)
+                if (!trustedRedirect) {
                     return@withContext ApkDownloadResult.InvalidApk("Blocked redirect to untrusted domain.")
                 }
                 val conn = (URL(currentUrl).openConnection() as HttpsURLConnection).apply {
                     instanceFollowRedirects = false
                     requestMethod = "GET"
-                    setRequestProperty("Accept", "application/vnd.android.package-archive, application/octet-stream")
+                    setRequestProperty("Accept", "application/octet-stream, */*")
                     setRequestProperty("User-Agent", "DebelsTechAcademy-Android/${BuildConfig.VERSION_NAME}")
                     connectTimeout = 15_000
                     readTimeout = 30_000
@@ -345,10 +783,9 @@ object AppUpdateChecker {
                     val location = conn.getHeaderField("Location")?.trim().orEmpty()
                     conn.disconnect()
                     if (location.isBlank()) {
-                        return@withContext ApkDownloadResult.NetworkError("Empty redirect location from GitHub.")
+                        return@withContext ApkDownloadResult.NetworkError("Empty redirect location while downloading APK.")
                     }
-                    val nextUrl = URL(URL(currentUrl), location).toString()
-                    currentUrl = nextUrl
+                    currentUrl = URL(URL(currentUrl), location).toString()
                     redirects++
                     continue
                 }
@@ -381,6 +818,11 @@ object AppUpdateChecker {
                     }
                 }
                 break
+            }
+
+            if (redirects >= MAX_REDIRECTS) {
+                destFile.delete()
+                return@withContext ApkDownloadResult.NetworkError("Too many redirects while downloading APK.")
             }
 
             if (!destFile.exists() || destFile.length() < MIN_APK_BYTES) {
@@ -502,7 +944,9 @@ object AppUpdateChecker {
     }
 
     fun openDownloadPage(context: Context, url: String) {
-        if (!AppSecurityHardening.verifyTrustedGitHubUrl(url)) {
+        val trusted = AppSecurityHardening.verifyTrustedGitHubUrl(url) ||
+            AppSecurityHardening.verifyOfficialWebsiteUrl(url)
+        if (!trusted) {
             Log.w("AppUpdateChecker", "Blocked untrusted update URL: $url")
             return
         }

@@ -84,9 +84,11 @@ jobs:
           fi
           echo "Using Gradle: $GRADLE_CMD"
           "$GRADLE_CMD" :app:compileDebugKotlin :app:assembleDebug \
+            -PGITHUB_REPOSITORY="${{ github.repository }}" \
             --no-daemon --stacktrace \
             -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
           "$GRADLE_CMD" :app:testDebugUnitTest --tests "com.example.ExampleUnitTest" \
+            -PGITHUB_REPOSITORY="${{ github.repository }}" \
             --no-daemon --stacktrace \
             -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
 

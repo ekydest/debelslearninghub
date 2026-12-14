@@ -108,7 +108,9 @@ import com.example.data.model.Course
 import com.example.data.model.UserRole
 import com.example.data.remote.AcademyRepository
 import com.example.data.remote.AdminRepository
+import com.example.data.remote.ModularCourseRepository
 import com.example.data.seed.DefaultCatalog
+import com.example.security.configureAppCheck
 import com.example.ui.components.BankTransferCheckoutDialog
 import com.example.ui.components.DebelsLogoBadge
 import com.example.ui.components.VisitWebsiteFooterBanner
@@ -129,6 +131,7 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
         setContent {
             val prefsRepo = remember { PreferencesRepository(applicationContext) }
@@ -373,14 +376,25 @@ fun AppContent(prefsRepo: PreferencesRepository) {
     var needsInstallPerm by remember { mutableStateOf(false) }
     var downloadedApkFile by remember { mutableStateOf<java.io.File?>(null) }
 
-    suspend fun performStartupAndIssuesCheck(force: Boolean, isStartup: Boolean) {
+    var latestCmsContent by remember { mutableStateOf<List<com.example.data.model.CmsContent>>(emptyList()) }
+    var lastSyncedCmsKey by remember { mutableStateOf("") }
+
+    suspend fun performStartupAndIssuesCheck(
+        force: Boolean,
+        isStartup: Boolean,
+        cmsSnapshot: List<com.example.data.model.CmsContent> = latestCmsContent
+    ) {
         if (!force && !isStartup && !com.example.util.AppUpdateChecker.shouldAutoCheckOnResume(context)) return
         isCheckingUpdates = true
         try {
             if (force) {
                 com.example.util.AppUpdateChecker.clearSkippedVersion(context)
             }
-            val catalog = com.example.util.AppUpdateChecker.fetchReleaseIssuesAndUpdates(BuildConfig.VERSION_NAME)
+            val catalog = com.example.util.AppUpdateChecker.fetchReleaseIssuesAndUpdates(
+                currentVersion = BuildConfig.VERSION_NAME,
+                context = context,
+                cmsEntries = cmsSnapshot
+            )
             releaseIssuesCatalog = catalog
             com.example.util.AppUpdateChecker.recordCheckCompleted(context)
 
@@ -630,7 +644,9 @@ fun AppContent(prefsRepo: PreferencesRepository) {
                             currentUserEmail = resolvedEmail,
                             currentUserDisplayName = displayName,
                             firebaseAuth = firebaseAuth,
-                            cloudUserId = cloudUid
+                            cloudUserId = cloudUid,
+                            modularCourseRepo = if (firestoreDb != null && firebaseAuth != null) ModularCourseRepository(firestoreDb, firebaseAuth) else null,
+                            appContext = app.applicationContext
                         )
                     }
                 }
@@ -653,6 +669,19 @@ fun AppContent(prefsRepo: PreferencesRepository) {
                     updateStatusMessage = null
                     updateStatusError = false
                     showUpdateDialog = true
+                },
+                onCmsReleaseContentChanged = { cms ->
+                    latestCmsContent = cms
+                    val cmsKey = cms.filter {
+                        it.slug.equals(com.example.util.AppUpdateChecker.CMS_SLUG_GITHUB_REPO_CONFIG, ignoreCase = true) ||
+                            it.slug.startsWith(com.example.util.AppUpdateChecker.CMS_SLUG_APP_RELEASE_PREFIX, ignoreCase = true)
+                    }.joinToString("|") { "${it.slug}:${it.title}:${it.subtitle}" }
+                    if (cmsKey.isNotBlank() && cmsKey != lastSyncedCmsKey) {
+                        lastSyncedCmsKey = cmsKey
+                        scope.launch {
+                            performStartupAndIssuesCheck(force = false, isStartup = true, cmsSnapshot = cms)
+                        }
+                    }
                 },
                 onSignOut = {
                     signOutUser(credentialManager, scope, context) {
@@ -701,7 +730,6 @@ private fun GuestCatalogShell(
         }
     }
 
-    val guestContext = LocalContext.current
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
@@ -762,8 +790,8 @@ private fun GuestCatalogShell(
                 verifySearched = false,
                 onOpenCourse = { promptAuth("open course lessons, labs & exams") },
                 onEnrollCourse = { promptAuth("enroll in courses") },
-                onVerifyCertificate = { query ->
-                    com.example.util.QrAndPdfGenerator.openWebsiteVerification(guestContext, query)
+                onVerifyCertificate = { _ ->
+                    promptAuth("verify certificate codes against the registry")
                 },
                 onSubmitContact = { _, _ -> promptAuth("send an inquiry") }
             )
@@ -781,6 +809,7 @@ private fun AuthenticatedAcademyShell(
     onCheckUpdates: () -> Unit = {},
     onLoadUpdateIssuesAndCheck: () -> Unit = {},
     onInstallAvailableUpdate: (com.example.util.ReleaseInfo) -> Unit = {},
+    onCmsReleaseContentChanged: (List<com.example.data.model.CmsContent>) -> Unit = {},
     onSignOut: () -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -788,23 +817,32 @@ private fun AuthenticatedAcademyShell(
     val verifySearched by viewModel.verifySearched.collectAsStateWithLifecycle()
     val bankPaymentModal by viewModel.bankPaymentModal.collectAsStateWithLifecycle()
 
-    val isOfficialSuperAdmin = state.role == UserRole.SUPER_ADMIN &&
-        state.profile?.email.equals(LocalAuthManager.SUPER_ADMIN_EMAIL, ignoreCase = true)
-
-    var userNavigatedManually by remember(viewModel.currentUserId) { mutableStateOf(false) }
-    var lastAutoRoutedAdmin by remember(viewModel.currentUserId) { mutableStateOf<Boolean?>(null) }
-    var activeDestination by remember(viewModel.currentUserId) {
-        mutableStateOf(
-            if (isOfficialSuperAdmin) AppDestination.ADMIN else AppDestination.STUDENT
-        )
+    LaunchedEffect(state.cmsContent) {
+        onCmsReleaseContentChanged(state.cmsContent)
     }
 
-    LaunchedEffect(viewModel.currentUserId, isOfficialSuperAdmin) {
-        if (!userNavigatedManually && lastAutoRoutedAdmin != isOfficialSuperAdmin) {
-            activeDestination = if (isOfficialSuperAdmin) AppDestination.ADMIN else AppDestination.STUDENT
-            lastAutoRoutedAdmin = isOfficialSuperAdmin
-        } else if (!isOfficialSuperAdmin && (activeDestination == AppDestination.ADMIN || activeDestination == AppDestination.INSTRUCTOR)) {
-            activeDestination = AppDestination.STUDENT
+    val isOfficialSuperAdmin = state.role == UserRole.SUPER_ADMIN &&
+        state.profile?.email.equals(LocalAuthManager.SUPER_ADMIN_EMAIL, ignoreCase = true)
+    val canAccessAdminPortal = isOfficialSuperAdmin || state.role == UserRole.ADMIN
+    val canAccessInstructorPortal = isOfficialSuperAdmin || state.role == UserRole.INSTRUCTOR || state.role == UserRole.ADMIN
+    val defaultRoleDest = when {
+        canAccessAdminPortal -> AppDestination.ADMIN
+        canAccessInstructorPortal -> AppDestination.INSTRUCTOR
+        else -> AppDestination.STUDENT
+    }
+
+    var userNavigatedManually by remember(viewModel.currentUserId) { mutableStateOf(false) }
+    var lastAutoRoutedDest by remember(viewModel.currentUserId) { mutableStateOf<AppDestination?>(null) }
+    var activeDestination by remember(viewModel.currentUserId) { mutableStateOf(defaultRoleDest) }
+
+    LaunchedEffect(viewModel.currentUserId, defaultRoleDest, canAccessAdminPortal, canAccessInstructorPortal) {
+        if (!userNavigatedManually && lastAutoRoutedDest != defaultRoleDest) {
+            activeDestination = defaultRoleDest
+            lastAutoRoutedDest = defaultRoleDest
+        } else if (!canAccessAdminPortal && activeDestination == AppDestination.ADMIN) {
+            activeDestination = defaultRoleDest
+        } else if (!canAccessInstructorPortal && activeDestination == AppDestination.INSTRUCTOR) {
+            activeDestination = defaultRoleDest
         }
     }
 
@@ -820,11 +858,11 @@ private fun AuthenticatedAcademyShell(
         }
     }
 
-    val availableDestinations = remember(isOfficialSuperAdmin) {
-        if (isOfficialSuperAdmin) {
-            listOf(AppDestination.ADMIN, AppDestination.EXPLORE, AppDestination.STUDENT)
-        } else {
-            listOf(AppDestination.EXPLORE, AppDestination.STUDENT)
+    val availableDestinations = remember(canAccessAdminPortal, canAccessInstructorPortal) {
+        when {
+            canAccessAdminPortal -> listOf(AppDestination.ADMIN, AppDestination.INSTRUCTOR, AppDestination.EXPLORE, AppDestination.STUDENT)
+            canAccessInstructorPortal -> listOf(AppDestination.INSTRUCTOR, AppDestination.EXPLORE, AppDestination.STUDENT)
+            else -> listOf(AppDestination.EXPLORE, AppDestination.STUDENT)
         }
     }
 
@@ -967,6 +1005,7 @@ private fun AuthenticatedAcademyShell(
                                 onOpenUploadReceipt = { preselected -> viewModel.openGeneralPaymentModal(preselected) },
                                 onResubmitReceipt = { p -> viewModel.openReceiptResubmitModal(p) },
                                 onIssueFromVerifiedPayment = { p -> viewModel.issueCertificateFromVerifiedPayment(p) },
+                                onRetryIssueCertificate = { viewModel.retryCertificateIssuance() },
                                 onUpdateProfile = { n, p, c, b, u, e -> viewModel.updateProfile(n, p, c, b, u, e) },
                                 onMarkNotificationRead = { viewModel.markNotificationRead(it) },
                                 releaseIssuesCatalog = releaseIssuesCatalog,
@@ -975,9 +1014,10 @@ private fun AuthenticatedAcademyShell(
                                 onLoadUpdateIssuesAndCheck = onLoadUpdateIssuesAndCheck,
                                 onInstallAvailableUpdate = onInstallAvailableUpdate
                             )
-                            AppDestination.INSTRUCTOR -> if (isOfficialSuperAdmin) {
+                            AppDestination.INSTRUCTOR -> if (canAccessInstructorPortal) {
                                 InstructorPortalScreen(
                                     state = state,
+                                    modular = viewModel.modular,
                                     onCreateCourse = { a, t, s, l, h, p, tier -> viewModel.createCourse(a, t, s, l, h, p, tier) },
                                     onGradeLab = { id, sc, fb -> viewModel.gradeLabSubmission(id, sc, fb) },
                                     onGradeExam = { id, sc, fb -> viewModel.gradeExamAttempt(id, sc, fb) },
@@ -998,6 +1038,7 @@ private fun AuthenticatedAcademyShell(
                                     onOpenUploadReceipt = { preselected -> viewModel.openGeneralPaymentModal(preselected) },
                                     onResubmitReceipt = { p -> viewModel.openReceiptResubmitModal(p) },
                                     onIssueFromVerifiedPayment = { p -> viewModel.issueCertificateFromVerifiedPayment(p) },
+                                    onRetryIssueCertificate = { viewModel.retryCertificateIssuance() },
                                     onUpdateProfile = { n, p, c, b, u, e -> viewModel.updateProfile(n, p, c, b, u, e) },
                                     onMarkNotificationRead = { viewModel.markNotificationRead(it) },
                                     releaseIssuesCatalog = releaseIssuesCatalog,
@@ -1007,9 +1048,10 @@ private fun AuthenticatedAcademyShell(
                                     onInstallAvailableUpdate = onInstallAvailableUpdate
                                 )
                             }
-                            AppDestination.ADMIN -> if (isOfficialSuperAdmin) {
+                            AppDestination.ADMIN -> if (canAccessAdminPortal) {
                                 SuperAdminPortalScreen(
                                     state = state,
+                                    modular = viewModel.modular,
                                     observeQuestionsForExam = { eid -> viewModel.observeQuestionsForExam(eid) },
                                     onSeedCatalog = { viewModel.seedCatalogNow() },
                                     onChangeAdminPassword = { cur, np, cp, cb ->
@@ -1050,6 +1092,7 @@ private fun AuthenticatedAcademyShell(
                                     onOpenUploadReceipt = { preselected -> viewModel.openGeneralPaymentModal(preselected) },
                                     onResubmitReceipt = { p -> viewModel.openReceiptResubmitModal(p) },
                                     onIssueFromVerifiedPayment = { p -> viewModel.issueCertificateFromVerifiedPayment(p) },
+                                    onRetryIssueCertificate = { viewModel.retryCertificateIssuance() },
                                     onUpdateProfile = { n, p, c, b, u, e -> viewModel.updateProfile(n, p, c, b, u, e) },
                                     onMarkNotificationRead = { viewModel.markNotificationRead(it) },
                                     releaseIssuesCatalog = releaseIssuesCatalog,

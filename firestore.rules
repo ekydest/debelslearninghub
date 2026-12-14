@@ -110,6 +110,11 @@ service cloud.firestore {
              data.prerequisites is string && data.prerequisites.size() <= 300 &&
              data.lessonCount is int && data.lessonCount >= 0 && data.lessonCount <= 500 &&
              data.published is bool &&
+             (!('courseCode' in data) || (data.courseCode is string && data.courseCode.size() <= 40)) &&
+             (!('category' in data) || (data.category is string && data.category.size() <= 120)) &&
+             (!('thumbnailUrl' in data) || (data.thumbnailUrl is string && data.thumbnailUrl.size() <= 500)) &&
+             (!('learningObjectives' in data) || (data.learningObjectives is list && data.learningObjectives.size() <= 20 && (data.learningObjectives.size() == 0 || data.learningObjectives[0] is string))) &&
+             (!('status' in data) || data.status in ['DRAFT', 'PUBLISHED', 'ARCHIVED']) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -164,7 +169,7 @@ service cloud.firestore {
     function isValidExamQuestion(data) {
       return data.examId is string && data.examId.size() >= 1 && data.examId.size() <= 128 &&
              data.prompt is string && data.prompt.size() >= 2 && data.prompt.size() <= 1000 &&
-             data.questionType in ['MCQ', 'TRUE_FALSE', 'SHORT_ANSWER', 'PRACTICAL'] &&
+             data.questionType in ['MCQ', 'TRUE_FALSE', 'FILL_IN_BLANK', 'SHORT_ANSWER', 'PRACTICAL'] &&
              data.options is list && data.options.size() <= 6 && (data.options.size() == 0 || data.options[0] is string) &&
              data.correctOptionIndex is int && data.correctOptionIndex >= -1 && data.correctOptionIndex <= 5 &&
              data.correctAnswerText is string && data.correctAnswerText.size() <= 500 &&
@@ -300,8 +305,10 @@ service cloud.firestore {
              data.courseId is string && data.courseId.size() >= 1 && data.courseId.size() <= 128 &&
              data.courseName is string && data.courseName.size() >= 1 && data.courseName.size() <= 150 &&
              data.academyName is string && data.academyName.size() >= 1 && data.academyName.size() <= 120 &&
-             data.certificateNumber is string && data.certificateNumber.size() >= 6 && data.certificateNumber.size() <= 60 &&
-             data.verificationCode is string && data.verificationCode.size() >= 10 && data.verificationCode.size() <= 80 &&
+             data.certificateNumber is string && data.certificateNumber.size() >= 2 && data.certificateNumber.size() <= 100 &&
+             data.verificationCode is string && data.verificationCode.size() >= 2 && data.verificationCode.size() <= 100 &&
+             (!('verifyUrl' in data) || (data.verifyUrl is string && data.verifyUrl.size() >= 8 && data.verifyUrl.size() <= 500)) &&
+             (!('finalScore' in data) || (data.finalScore is int && data.finalScore >= 0 && data.finalScore <= 100)) &&
              data.certificateLevel in ['STANDARD', 'PREMIUM', 'PROFESSIONAL'] &&
              data.organizationName is string && data.organizationName.size() >= 2 && data.organizationName.size() <= 100 &&
              data.issuedDateText is string && data.issuedDateText.size() >= 4 && data.issuedDateText.size() <= 40 &&
@@ -331,6 +338,223 @@ service cloud.firestore {
              data.targetType is string && data.targetType.size() >= 2 && data.targetType.size() <= 80 &&
              data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
              data.details is string && data.details.size() <= 1000 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidCourseModule(data) {
+      return data.courseId is string && data.courseId.size() >= 1 && data.courseId.size() <= 128 &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 150 &&
+             data.description is string && data.description.size() <= 1500 &&
+             data.learningObjectives is list && data.learningObjectives.size() <= 20 && (data.learningObjectives.size() == 0 || data.learningObjectives[0] is string) &&
+             data.sortOrder is int && data.sortOrder >= 1 && data.sortOrder <= 500 &&
+             data.published is bool &&
+             data.requireAllSubmodules is bool &&
+             data.requiredSubmoduleIds is list && data.requiredSubmoduleIds.size() <= 100 && (data.requiredSubmoduleIds.size() == 0 || data.requiredSubmoduleIds[0] is string) &&
+             data.requireAssessmentPass is bool &&
+             data.minAssessmentScore is int && data.minAssessmentScore >= 0 && data.minAssessmentScore <= 100 &&
+             data.completionRuleSummary is string && data.completionRuleSummary.size() <= 300 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCourseSubmodule(data) {
+      return data.courseId is string && data.courseId.size() >= 1 && data.courseId.size() <= 128 &&
+             data.moduleId is string && data.moduleId.size() >= 1 && data.moduleId.size() <= 128 &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 180 &&
+             data.description is string && data.description.size() <= 1500 &&
+             data.learningObjectives is list && data.learningObjectives.size() <= 20 && (data.learningObjectives.size() == 0 || data.learningObjectives[0] is string) &&
+             data.estimatedMinutes is int && data.estimatedMinutes >= 1 && data.estimatedMinutes <= 600 &&
+             data.sortOrder is int && data.sortOrder >= 1 && data.sortOrder <= 500 &&
+             data.published is bool &&
+             data.keyLearningPoints is list && data.keyLearningPoints.size() <= 25 && (data.keyLearningPoints.size() == 0 || data.keyLearningPoints[0] is string) &&
+             data.practiceExercises is list && data.practiceExercises.size() <= 25 && (data.practiceExercises.size() == 0 || data.practiceExercises[0] is string) &&
+             data.studyNotesMarkdown is string && data.studyNotesMarkdown.size() <= 20000 &&
+             data.codeSnippet is string && data.codeSnippet.size() <= 8000 &&
+             data.legacyLessonId is string && data.legacyLessonId.size() <= 128 &&
+             data.videoReviewStatus in ['NONE', 'DRAFT', 'APPROVED', 'PUBLISHED'] &&
+             data.activeVideoId is string && data.activeVideoId.size() <= 128 &&
+             data.activeScriptId is string && data.activeScriptId.size() <= 128 &&
+             data.activeJobId is string && data.activeJobId.size() <= 128 &&
+             data.requiredForModuleCompletion is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidLearningMaterial(data) {
+      return data.courseId is string && data.courseId.size() >= 1 && data.courseId.size() <= 128 &&
+             data.moduleId is string && data.moduleId.size() >= 1 && data.moduleId.size() <= 128 &&
+             data.submoduleId is string && data.submoduleId.size() >= 1 && data.submoduleId.size() <= 128 &&
+             data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 200 &&
+             data.fileFormat in ['PDF', 'DOC', 'DOCX', 'PPT', 'PPTX', 'TXT', 'PNG', 'JPG', 'JPEG', 'WEBP', 'IMAGE'] &&
+             data.mimeType is string && data.mimeType.size() <= 120 &&
+             data.localFilePath is string && data.localFilePath.size() <= 500 &&
+             data.downloadUrl is string && data.downloadUrl.size() <= 500 &&
+             data.fileSizeBytes is int && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 26214400 &&
+             data.extractedText is string && data.extractedText.size() <= 30000 &&
+             data.extractedHeadings is list && data.extractedHeadings.size() <= 50 && (data.extractedHeadings.size() == 0 || data.extractedHeadings[0] is string) &&
+             data.extractedSummary is string && data.extractedSummary.size() <= 2000 &&
+             data.downloadableByStudents is bool &&
+             data.uploadedBy is string && data.uploadedBy.size() <= 150 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidLessonScript(data) {
+      return data.courseId is string && data.courseId.size() >= 1 && data.courseId.size() <= 128 &&
+             data.moduleId is string && data.moduleId.size() >= 1 && data.moduleId.size() <= 128 &&
+             data.submoduleId is string && data.submoduleId.size() >= 1 && data.submoduleId.size() <= 128 &&
+             data.sourceMaterialId is string && data.sourceMaterialId.size() <= 128 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             data.fullNarrationScript is string && data.fullNarrationScript.size() <= 30000 &&
+             data.recapSummary is string && data.recapSummary.size() <= 3000 &&
+             data.keyTermsGlossary is list && data.keyTermsGlossary.size() <= 40 && (data.keyTermsGlossary.size() == 0 || data.keyTermsGlossary[0] is string) &&
+             data.slidesJson is string && data.slidesJson.size() <= 40000 &&
+             data.groundedInSourceOnly is bool &&
+             data.editedByInstructor is bool &&
+             data.approved is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidGeneratedVideo(data) {
+      return data.courseId is string && data.courseId.size() >= 1 && data.courseId.size() <= 128 &&
+             data.moduleId is string && data.moduleId.size() >= 1 && data.moduleId.size() <= 128 &&
+             data.submoduleId is string && data.submoduleId.size() >= 1 && data.submoduleId.size() <= 128 &&
+             data.scriptId is string && data.scriptId.size() <= 128 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             data.localMp4Path is string && data.localMp4Path.size() <= 500 &&
+             data.remoteVideoUrl is string && data.remoteVideoUrl.size() <= 500 &&
+             data.thumbnailPath is string && data.thumbnailPath.size() <= 500 &&
+             data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 36000 &&
+             data.slideCount is int && data.slideCount >= 0 && data.slideCount <= 200 &&
+             data.hasAudioTrack is bool &&
+             data.audioNotice is string && data.audioNotice.size() <= 500 &&
+             data.voiceGender in ['MALE', 'FEMALE'] &&
+             data.accentCode is string && data.accentCode.size() <= 30 &&
+             data.speakingRate is number && data.speakingRate >= 0.5 && data.speakingRate <= 2.5 &&
+             data.reviewStatus in ['NONE', 'DRAFT', 'APPROVED', 'PUBLISHED'] &&
+             data.published is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidVideoGenerationJob(data) {
+      return data.courseId is string && data.courseId.size() >= 1 && data.courseId.size() <= 128 &&
+             data.moduleId is string && data.moduleId.size() >= 1 && data.moduleId.size() <= 128 &&
+             data.submoduleId is string && data.submoduleId.size() >= 1 && data.submoduleId.size() <= 128 &&
+             data.materialId is string && data.materialId.size() <= 128 &&
+             (!('scriptId' in data) || (data.scriptId is string && data.scriptId.size() <= 128)) &&
+             (!('failedStage' in data) || (data.failedStage is string && data.failedStage.size() <= 80)) &&
+             data.status in ['PENDING', 'PROCESSING', 'GENERATING_NARRATION', 'RENDERING_VIDEO', 'COMPLETED', 'FAILED', 'QUEUED', 'EXTRACTING', 'SCRIPTING', 'NARRATING', 'RENDERING', 'READY'] &&
+             data.stageLabel is string && data.stageLabel.size() <= 300 &&
+             data.progressPercent is int && data.progressPercent >= 0 && data.progressPercent <= 100 &&
+             data.providerMode is string && data.providerMode.size() <= 80 &&
+             data.voiceGender in ['MALE', 'FEMALE'] &&
+             data.accentCode is string && data.accentCode.size() <= 30 &&
+             data.voiceName is string && data.voiceName.size() <= 100 &&
+             data.speakingRate is number && data.speakingRate >= 0.5 && data.speakingRate <= 2.5 &&
+             data.pronunciationHints is string && data.pronunciationHints.size() <= 500 &&
+             data.autoPublish is bool &&
+             data.retryCount is int && data.retryCount >= 0 && data.retryCount <= 50 &&
+             data.errorMessage is string && data.errorMessage.size() <= 1000 &&
+             data.outputVideoId is string && data.outputVideoId.size() <= 128 &&
+             data.triggeredBy is string && data.triggeredBy.size() <= 150 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidLessonTranscript(data) {
+      return data.courseId is string && data.courseId.size() >= 1 && data.courseId.size() <= 128 &&
+             data.moduleId is string && data.moduleId.size() >= 1 && data.moduleId.size() <= 128 &&
+             data.submoduleId is string && data.submoduleId.size() >= 1 && data.submoduleId.size() <= 128 &&
+             data.videoId is string && data.videoId.size() <= 128 &&
+             data.fullText is string && data.fullText.size() <= 35000 &&
+             data.cuesJson is string && data.cuesJson.size() <= 40000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidLessonAssessment(data) {
+      return data.courseId is string && data.courseId.size() >= 1 && data.courseId.size() <= 128 &&
+             data.moduleId is string && data.moduleId.size() >= 1 && data.moduleId.size() <= 128 &&
+             data.submoduleId is string && data.submoduleId.size() >= 1 && data.submoduleId.size() <= 128 &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 180 &&
+             data.passMarkPercent is int && data.passMarkPercent >= 1 && data.passMarkPercent <= 100 &&
+             data.maxAttempts is int && data.maxAttempts >= 1 && data.maxAttempts <= 50 &&
+             data.aiGenerated is bool &&
+             data.published is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAssessmentQuestion(data) {
+      return data.assessmentId is string && data.assessmentId.size() >= 1 && data.assessmentId.size() <= 128 &&
+             data.courseId is string && data.courseId.size() >= 1 && data.courseId.size() <= 128 &&
+             data.moduleId is string && data.moduleId.size() >= 1 && data.moduleId.size() <= 128 &&
+             data.submoduleId is string && data.submoduleId.size() >= 1 && data.submoduleId.size() <= 128 &&
+             data.prompt is string && data.prompt.size() >= 2 && data.prompt.size() <= 1200 &&
+             data.questionType in ['MCQ', 'TRUE_FALSE', 'FILL_IN_BLANK', 'SHORT_ANSWER', 'PRACTICAL'] &&
+             data.options is list && data.options.size() <= 6 && (data.options.size() == 0 || data.options[0] is string) &&
+             data.correctOptionIndex is int && data.correctOptionIndex >= -1 && data.correctOptionIndex <= 5 &&
+             data.correctAnswerText is string && data.correctAnswerText.size() <= 800 &&
+             data.explanation is string && data.explanation.size() <= 1200 &&
+             data.points is int && data.points >= 1 && data.points <= 100 &&
+             data.sortOrder is int && data.sortOrder >= 1 && data.sortOrder <= 200 &&
+             data.published is bool &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidStudentVideoProgress(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.courseId is string && data.courseId.size() >= 1 && data.courseId.size() <= 128 &&
+             data.moduleId is string && data.moduleId.size() >= 1 && data.moduleId.size() <= 128 &&
+             data.submoduleId is string && data.submoduleId.size() >= 1 && data.submoduleId.size() <= 128 &&
+             data.videoId is string && data.videoId.size() <= 128 &&
+             data.lastPositionMs is int && data.lastPositionMs >= 0 &&
+             data.durationMs is int && data.durationMs >= 0 &&
+             data.watchPercent is int && data.watchPercent >= 0 && data.watchPercent <= 100 &&
+             data.completedVideo is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidStudentSubmoduleProgress(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.courseId is string && data.courseId.size() >= 1 && data.courseId.size() <= 128 &&
+             data.moduleId is string && data.moduleId.size() >= 1 && data.moduleId.size() <= 128 &&
+             data.submoduleId is string && data.submoduleId.size() >= 1 && data.submoduleId.size() <= 128 &&
+             data.completed is bool &&
+             data.videoWatchedPercent is int && data.videoWatchedPercent >= 0 && data.videoWatchedPercent <= 100 &&
+             data.bestAssessmentScore is int && data.bestAssessmentScore >= 0 && data.bestAssessmentScore <= 100 &&
+             data.assessmentPassed is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidModuleCompletionRecord(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.courseId is string && data.courseId.size() >= 1 && data.courseId.size() <= 128 &&
+             data.moduleId is string && data.moduleId.size() >= 1 && data.moduleId.size() <= 128 &&
+             data.completedSubmodulesCount is int && data.completedSubmodulesCount >= 0 && data.completedSubmodulesCount <= 500 &&
+             data.totalSubmodulesCount is int && data.totalSubmodulesCount >= 0 && data.totalSubmodulesCount <= 500 &&
+             data.progressPercent is int && data.progressPercent >= 0 && data.progressPercent <= 100 &&
+             data.completed is bool &&
+             data.gateNote is string && data.gateNote.size() <= 300 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAssessmentAttemptRecord(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120 &&
+             data.assessmentId is string && data.assessmentId.size() >= 1 && data.assessmentId.size() <= 128 &&
+             data.courseId is string && data.courseId.size() >= 1 && data.courseId.size() <= 128 &&
+             data.moduleId is string && data.moduleId.size() >= 1 && data.moduleId.size() <= 128 &&
+             data.submoduleId is string && data.submoduleId.size() >= 1 && data.submoduleId.size() <= 128 &&
+             data.attemptNumber is int && data.attemptNumber >= 1 && data.attemptNumber <= 50 &&
+             data.scorePercent is int && data.scorePercent >= 0 && data.scorePercent <= 100 &&
+             data.passed is bool &&
+             data.breakdownJson is string && data.breakdownJson.size() <= 30000 &&
              isValidTimestamp(data.createdAt);
     }
 
@@ -415,6 +639,60 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly(['unread']);
         allow delete: if isValidId(userId) && isValidId(notificationId) && (isOwner(userId) || isAdmin());
       }
+
+      match /video_progress/{progressId} {
+        allow get: if isValidId(userId) && isValidId(progressId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow create: if isValidId(userId) && isValidId(progressId) &&
+                         isOwner(userId) &&
+                         incoming().userId == userId &&
+                         incoming().keys().hasAll(['userId', 'courseId', 'moduleId', 'submoduleId', 'videoId', 'lastPositionMs', 'durationMs', 'watchPercent', 'completedVideo', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'courseId', 'moduleId', 'submoduleId', 'videoId', 'lastPositionMs', 'durationMs', 'watchPercent', 'completedVideo', 'createdAt', 'updatedAt']) &&
+                         isValidStudentVideoProgress(incoming());
+        allow update: if isValidId(userId) && isValidId(progressId) &&
+                         isOwner(userId) &&
+                         isValidStudentVideoProgress(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['videoId', 'lastPositionMs', 'durationMs', 'watchPercent', 'completedVideo', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(progressId) && isAdmin();
+      }
+
+      match /submodule_progress/{progressId} {
+        allow get: if isValidId(userId) && isValidId(progressId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow create: if isValidId(userId) && isValidId(progressId) &&
+                         isOwner(userId) &&
+                         incoming().userId == userId &&
+                         incoming().keys().hasAll(['userId', 'courseId', 'moduleId', 'submoduleId', 'completed', 'videoWatchedPercent', 'bestAssessmentScore', 'assessmentPassed', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'courseId', 'moduleId', 'submoduleId', 'completed', 'videoWatchedPercent', 'bestAssessmentScore', 'assessmentPassed', 'createdAt', 'updatedAt']) &&
+                         isValidStudentSubmoduleProgress(incoming());
+        allow update: if isValidId(userId) && isValidId(progressId) &&
+                         isOwner(userId) &&
+                         isValidStudentSubmoduleProgress(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['completed', 'videoWatchedPercent', 'bestAssessmentScore', 'assessmentPassed', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(progressId) && isAdmin();
+      }
+
+      match /module_completions/{moduleId} {
+        allow get: if isValidId(userId) && isValidId(moduleId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow create: if isValidId(userId) && isValidId(moduleId) &&
+                         isOwner(userId) &&
+                         incoming().userId == userId &&
+                         incoming().keys().hasAll(['userId', 'courseId', 'moduleId', 'completedSubmodulesCount', 'totalSubmodulesCount', 'progressPercent', 'completed', 'gateNote', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'courseId', 'moduleId', 'completedSubmodulesCount', 'totalSubmodulesCount', 'progressPercent', 'completed', 'gateNote', 'createdAt', 'updatedAt']) &&
+                         isValidModuleCompletionRecord(incoming());
+        allow update: if isValidId(userId) && isValidId(moduleId) &&
+                         isOwner(userId) &&
+                         isValidModuleCompletionRecord(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['completedSubmodulesCount', 'totalSubmodulesCount', 'progressPercent', 'completed', 'gateNote', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(moduleId) && isAdmin();
+      }
     }
 
     // 2. User Roles (Anti-privilege-escalation gate)
@@ -463,14 +741,14 @@ service cloud.firestore {
                        isInstructor() &&
                        exists(/databases/$(database)/documents/academies/$(incoming().academyId)) &&
                        incoming().keys().hasAll(['academyId', 'academyName', 'title', 'summary', 'level', 'durationHours', 'priceNgn', 'certificateTier', 'instructorId', 'instructorName', 'prerequisites', 'lessonCount', 'published', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['academyId', 'academyName', 'title', 'summary', 'level', 'durationHours', 'priceNgn', 'certificateTier', 'instructorId', 'instructorName', 'prerequisites', 'lessonCount', 'published', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['academyId', 'academyName', 'title', 'summary', 'level', 'durationHours', 'priceNgn', 'certificateTier', 'instructorId', 'instructorName', 'prerequisites', 'lessonCount', 'published', 'courseCode', 'category', 'thumbnailUrl', 'learningObjectives', 'status', 'createdAt', 'updatedAt']) &&
                        isValidCourse(incoming());
       allow update: if isValidId(courseId) &&
                        isValidCourse(incoming()) &&
                        incoming().createdAt == existing().createdAt && (
                          isAdmin() ||
                          (isInstructor() && existing().instructorId == request.auth.uid &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'summary', 'level', 'durationHours', 'priceNgn', 'certificateTier', 'prerequisites', 'lessonCount', 'published', 'updatedAt']))
+                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'summary', 'level', 'durationHours', 'priceNgn', 'certificateTier', 'prerequisites', 'lessonCount', 'published', 'courseCode', 'category', 'thumbnailUrl', 'learningObjectives', 'status', 'updatedAt']))
                        );
       allow delete: if isValidId(courseId) && isAdmin();
 
@@ -669,8 +947,10 @@ service cloud.firestore {
                          get(/databases/$(database)/documents/payments/$('pay_' + incoming().paymentReference)).data.verifiedOnBackend == true
                        )) &&
                        incoming().status == 'VALID' &&
-                       incoming().keys().hasAll(['userId', 'studentName', 'courseId', 'courseName', 'academyName', 'certificateNumber', 'verificationCode', 'certificateLevel', 'organizationName', 'issuedDateText', 'status', 'revocationReason', 'publicVerifiable', 'paymentReference', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'studentName', 'courseId', 'courseName', 'academyName', 'certificateNumber', 'verificationCode', 'certificateLevel', 'organizationName', 'issuedDateText', 'status', 'revocationReason', 'publicVerifiable', 'paymentReference', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasAll(['userId', 'studentName', 'courseId', 'courseName', 'academyName', 'certificateNumber', 'verificationCode', 'verifyUrl', 'finalScore', 'certificateLevel', 'organizationName', 'issuedDateText', 'status', 'revocationReason', 'publicVerifiable', 'paymentReference', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'studentName', 'courseId', 'courseName', 'academyName', 'certificateNumber', 'verificationCode', 'verifyUrl', 'finalScore', 'certificateLevel', 'organizationName', 'issuedDateText', 'status', 'revocationReason', 'publicVerifiable', 'paymentReference', 'createdAt', 'updatedAt']) &&
+                       incoming().verifyUrl is string && incoming().verifyUrl.size() >= 8 &&
+                       incoming().finalScore is int &&
                        isValidCertificateRecord(incoming());
       allow update: if isValidId(certificateId) &&
                        isAdmin() &&
@@ -741,6 +1021,167 @@ service cloud.firestore {
                        incoming().instruction is string && incoming().instruction.size() >= 2 && incoming().instruction.size() <= 2000 &&
                        isValidTimestamp(incoming().updatedAt);
       allow delete: if isValidId(activityId) && isAdmin();
+    }
+
+    // 16. Level 2 Course Modules
+    match /course_modules/{moduleId} {
+      allow get: if isValidId(moduleId) && isSignedIn() && (existing().published == true || isInstructor());
+      allow list: if isSignedIn() && (resource.data.published == true || isInstructor());
+      allow create: if isValidId(moduleId) &&
+                       isInstructor() &&
+                       incoming().keys().hasAll(['courseId', 'title', 'description', 'learningObjectives', 'sortOrder', 'published', 'requireAllSubmodules', 'requiredSubmoduleIds', 'requireAssessmentPass', 'minAssessmentScore', 'completionRuleSummary', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['courseId', 'title', 'description', 'learningObjectives', 'sortOrder', 'published', 'requireAllSubmodules', 'requiredSubmoduleIds', 'requireAssessmentPass', 'minAssessmentScore', 'completionRuleSummary', 'createdAt', 'updatedAt']) &&
+                       isValidCourseModule(incoming());
+      allow update: if isValidId(moduleId) &&
+                       isInstructor() &&
+                       isValidCourseModule(incoming()) &&
+                       incoming().courseId == existing().courseId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'learningObjectives', 'sortOrder', 'published', 'requireAllSubmodules', 'requiredSubmoduleIds', 'requireAssessmentPass', 'minAssessmentScore', 'completionRuleSummary', 'updatedAt']);
+      allow delete: if isValidId(moduleId) && isInstructor();
+    }
+
+    // 17. Level 3 Course Submodules
+    match /course_submodules/{submoduleId} {
+      allow get: if isValidId(submoduleId) && isSignedIn() && (existing().published == true || isInstructor());
+      allow list: if isSignedIn() && (resource.data.published == true || isInstructor());
+      allow create: if isValidId(submoduleId) &&
+                       isInstructor() &&
+                       incoming().keys().hasAll(['courseId', 'moduleId', 'title', 'description', 'learningObjectives', 'estimatedMinutes', 'sortOrder', 'published', 'keyLearningPoints', 'practiceExercises', 'studyNotesMarkdown', 'codeSnippet', 'legacyLessonId', 'videoReviewStatus', 'activeVideoId', 'activeScriptId', 'activeJobId', 'requiredForModuleCompletion', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['courseId', 'moduleId', 'title', 'description', 'learningObjectives', 'estimatedMinutes', 'sortOrder', 'published', 'keyLearningPoints', 'practiceExercises', 'studyNotesMarkdown', 'codeSnippet', 'legacyLessonId', 'videoReviewStatus', 'activeVideoId', 'activeScriptId', 'activeJobId', 'requiredForModuleCompletion', 'createdAt', 'updatedAt']) &&
+                       isValidCourseSubmodule(incoming());
+      allow update: if isValidId(submoduleId) &&
+                       isInstructor() &&
+                       isValidCourseSubmodule(incoming()) &&
+                       incoming().courseId == existing().courseId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['moduleId', 'title', 'description', 'learningObjectives', 'estimatedMinutes', 'sortOrder', 'published', 'keyLearningPoints', 'practiceExercises', 'studyNotesMarkdown', 'codeSnippet', 'legacyLessonId', 'videoReviewStatus', 'activeVideoId', 'activeScriptId', 'activeJobId', 'requiredForModuleCompletion', 'updatedAt']);
+      allow delete: if isValidId(submoduleId) && isInstructor();
+    }
+
+    // 18. Uploaded Learning Materials & Extracted Text
+    match /learning_materials/{materialId} {
+      allow get: if isValidId(materialId) && isSignedIn() && (existing().downloadableByStudents == true || isInstructor());
+      allow list: if isSignedIn() && (resource.data.downloadableByStudents == true || isInstructor());
+      allow create: if isValidId(materialId) &&
+                       isInstructor() &&
+                       incoming().keys().hasAll(['courseId', 'moduleId', 'submoduleId', 'fileName', 'fileFormat', 'mimeType', 'localFilePath', 'downloadUrl', 'fileSizeBytes', 'extractedText', 'extractedHeadings', 'extractedSummary', 'downloadableByStudents', 'uploadedBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['courseId', 'moduleId', 'submoduleId', 'fileName', 'fileFormat', 'mimeType', 'localFilePath', 'downloadUrl', 'fileSizeBytes', 'extractedText', 'extractedHeadings', 'extractedSummary', 'downloadableByStudents', 'uploadedBy', 'createdAt', 'updatedAt']) &&
+                       isValidLearningMaterial(incoming());
+      allow update: if isValidId(materialId) &&
+                       isInstructor() &&
+                       isValidLearningMaterial(incoming()) &&
+                       incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(materialId) && isInstructor();
+    }
+
+    // 19. AI Lesson Teaching Scripts
+    match /lesson_scripts/{scriptId} {
+      allow get: if isValidId(scriptId) && isSignedIn() && (existing().approved == true || isInstructor());
+      allow list: if isSignedIn() && (resource.data.approved == true || isInstructor());
+      allow create: if isValidId(scriptId) &&
+                       isInstructor() &&
+                       incoming().keys().hasAll(['courseId', 'moduleId', 'submoduleId', 'sourceMaterialId', 'title', 'fullNarrationScript', 'recapSummary', 'keyTermsGlossary', 'slidesJson', 'groundedInSourceOnly', 'editedByInstructor', 'approved', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['courseId', 'moduleId', 'submoduleId', 'sourceMaterialId', 'title', 'fullNarrationScript', 'recapSummary', 'keyTermsGlossary', 'slidesJson', 'groundedInSourceOnly', 'editedByInstructor', 'approved', 'createdAt', 'updatedAt']) &&
+                       isValidLessonScript(incoming());
+      allow update: if isValidId(scriptId) &&
+                       isInstructor() &&
+                       isValidLessonScript(incoming()) &&
+                       incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(scriptId) && isInstructor();
+    }
+
+    // 20. Generated AI Teaching Videos (Metadata only, no binary blobs)
+    match /generated_videos/{videoId} {
+      allow get: if isValidId(videoId) && isSignedIn() && (existing().published == true || isInstructor());
+      allow list: if isSignedIn() && (resource.data.published == true || isInstructor());
+      allow create: if isValidId(videoId) &&
+                       isInstructor() &&
+                       incoming().keys().hasAll(['courseId', 'moduleId', 'submoduleId', 'scriptId', 'title', 'localMp4Path', 'remoteVideoUrl', 'thumbnailPath', 'durationSeconds', 'slideCount', 'hasAudioTrack', 'audioNotice', 'voiceGender', 'accentCode', 'speakingRate', 'reviewStatus', 'published', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['courseId', 'moduleId', 'submoduleId', 'scriptId', 'title', 'localMp4Path', 'remoteVideoUrl', 'thumbnailPath', 'durationSeconds', 'slideCount', 'hasAudioTrack', 'audioNotice', 'voiceGender', 'accentCode', 'speakingRate', 'reviewStatus', 'published', 'createdAt', 'updatedAt']) &&
+                       isValidGeneratedVideo(incoming());
+      allow update: if isValidId(videoId) &&
+                       isInstructor() &&
+                       isValidGeneratedVideo(incoming()) &&
+                       incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(videoId) && isAdmin();
+    }
+
+    // 21. Asynchronous AI Video Generation Jobs
+    match /video_generation_jobs/{jobId} {
+      allow get: if isValidId(jobId) && isInstructor();
+      allow list: if isInstructor();
+      allow create: if isValidId(jobId) &&
+                       isInstructor() &&
+                       incoming().keys().hasAll(['courseId', 'moduleId', 'submoduleId', 'materialId', 'status', 'stageLabel', 'progressPercent', 'providerMode', 'voiceGender', 'accentCode', 'voiceName', 'speakingRate', 'pronunciationHints', 'autoPublish', 'retryCount', 'errorMessage', 'outputVideoId', 'triggeredBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['courseId', 'moduleId', 'submoduleId', 'materialId', 'scriptId', 'failedStage', 'status', 'stageLabel', 'progressPercent', 'providerMode', 'voiceGender', 'accentCode', 'voiceName', 'speakingRate', 'pronunciationHints', 'autoPublish', 'retryCount', 'errorMessage', 'outputVideoId', 'triggeredBy', 'createdAt', 'updatedAt']) &&
+                       isValidVideoGenerationJob(incoming());
+      allow update: if isValidId(jobId) &&
+                       isInstructor() &&
+                       isValidVideoGenerationJob(incoming()) &&
+                       incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(jobId) && isAdmin();
+    }
+
+    // 22. Synced Lesson Transcripts
+    match /lesson_transcripts/{transcriptId} {
+      allow get: if isValidId(transcriptId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(transcriptId) &&
+                       isInstructor() &&
+                       incoming().keys().hasAll(['courseId', 'moduleId', 'submoduleId', 'videoId', 'fullText', 'cuesJson', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['courseId', 'moduleId', 'submoduleId', 'videoId', 'fullText', 'cuesJson', 'createdAt', 'updatedAt']) &&
+                       isValidLessonTranscript(incoming());
+      allow update: if isValidId(transcriptId) &&
+                       isInstructor() &&
+                       isValidLessonTranscript(incoming()) &&
+                       incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(transcriptId) && isAdmin();
+    }
+
+    // 23. Submodule Assessments & Questions
+    match /lesson_assessments/{assessmentId} {
+      allow get: if isValidId(assessmentId) && isSignedIn() && (existing().published == true || isInstructor());
+      allow list: if isSignedIn() && (resource.data.published == true || isInstructor());
+      allow create: if isValidId(assessmentId) &&
+                       isInstructor() &&
+                       incoming().keys().hasAll(['courseId', 'moduleId', 'submoduleId', 'title', 'passMarkPercent', 'maxAttempts', 'aiGenerated', 'published', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['courseId', 'moduleId', 'submoduleId', 'title', 'passMarkPercent', 'maxAttempts', 'aiGenerated', 'published', 'createdAt', 'updatedAt']) &&
+                       isValidLessonAssessment(incoming());
+      allow update: if isValidId(assessmentId) &&
+                       isInstructor() &&
+                       isValidLessonAssessment(incoming()) &&
+                       incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(assessmentId) && isInstructor();
+    }
+
+    match /assessment_questions/{questionId} {
+      allow get: if isValidId(questionId) && isSignedIn() && (existing().published == true || isInstructor());
+      allow list: if isSignedIn() && (resource.data.published == true || isInstructor());
+      allow create: if isValidId(questionId) &&
+                       isInstructor() &&
+                       incoming().keys().hasAll(['assessmentId', 'courseId', 'moduleId', 'submoduleId', 'prompt', 'questionType', 'options', 'correctOptionIndex', 'correctAnswerText', 'explanation', 'points', 'sortOrder', 'published', 'createdAt']) &&
+                       incoming().keys().hasOnly(['assessmentId', 'courseId', 'moduleId', 'submoduleId', 'prompt', 'questionType', 'options', 'correctOptionIndex', 'correctAnswerText', 'explanation', 'points', 'sortOrder', 'published', 'createdAt']) &&
+                       isValidAssessmentQuestion(incoming());
+      allow update: if isValidId(questionId) &&
+                       isInstructor() &&
+                       isValidAssessmentQuestion(incoming()) &&
+                       incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(questionId) && isInstructor();
+    }
+
+    // 24. Submodule Assessment Attempts
+    match /assessment_attempts/{attemptId} {
+      allow get: if isValidId(attemptId) && isSignedIn() && (existing().userId == request.auth.uid || isInstructor());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isInstructor());
+      allow create: if isValidId(attemptId) &&
+                       isSignedIn() &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'studentName', 'assessmentId', 'courseId', 'moduleId', 'submoduleId', 'attemptNumber', 'scorePercent', 'passed', 'breakdownJson', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'studentName', 'assessmentId', 'courseId', 'moduleId', 'submoduleId', 'attemptNumber', 'scorePercent', 'passed', 'breakdownJson', 'createdAt']) &&
+                       isValidAssessmentAttemptRecord(incoming());
+      allow update: if isValidId(attemptId) && isInstructor() && isValidAssessmentAttemptRecord(incoming());
+      allow delete: if isValidId(attemptId) && isAdmin();
     }
   }
 }

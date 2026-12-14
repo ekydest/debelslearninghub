@@ -55,7 +55,8 @@ data class LocalLmsSnapshot(
     val customQuestionsByExam: Map<String, List<ExamQuestion>> = emptyMap(),
     val deletedQuestionIdsByExam: Map<String, List<String>> = emptyMap(),
     val plannedUnitActivities: List<UnitLabActivity> = emptyList(),
-    val completedUnitActivitiesByUser: Map<String, Map<String, String>> = emptyMap()
+    val completedUnitActivitiesByUser: Map<String, Map<String, String>> = emptyMap(),
+    val modularLms: ModularLmsStateSlice = ModularLmsStateSlice()
 )
 
 /**
@@ -152,6 +153,36 @@ class LocalLmsStore(context: Context) {
     fun observeUserCompletedUnitActivities(userId: String): Flow<Map<String, String>> =
         _snapshot.map { it.completedUnitActivitiesByUser[userId].orEmpty() }
 
+    fun observeModularState(): Flow<ModularLmsStateSlice> =
+        _snapshot.map { it.modularLms }
+
+    internal fun currentModularState(): ModularLmsStateSlice = _snapshot.value.modularLms
+
+    internal fun currentEnrollmentsForUser(userId: String): List<Enrollment> =
+        _snapshot.value.enrollmentsByUser[userId].orEmpty()
+
+    internal fun <R> mutateModular(
+        actorEmail: String? = null,
+        auditAction: String? = null,
+        targetType: String? = null,
+        targetId: String? = null,
+        auditDetails: String? = null,
+        transform: (LocalLmsSnapshot) -> Pair<LocalLmsSnapshot, R>
+    ): R = updateSnapshot { snap ->
+        val (mutated, res) = transform(snap)
+        val logs = if (!actorEmail.isNullOrBlank() && !auditAction.isNullOrBlank() && !targetId.isNullOrBlank()) {
+            addAuditLog(
+                mutated.auditLogs,
+                actorEmail,
+                auditAction,
+                targetType.orEmpty().ifBlank { "modular_lms" },
+                targetId,
+                auditDetails.orEmpty()
+            )
+        } else mutated.auditLogs
+        mutated.copy(auditLogs = logs) to res
+    }
+
     fun ensureUserBootstrapped(userId: String, email: String, displayName: String?): UserProfile {
         return updateSnapshot { rawSnap ->
             val snap = canonicalizeSnapshot(rawSnap)
@@ -198,12 +229,16 @@ class LocalLmsStore(context: Context) {
                 cleanEmail.isNotBlank() -> emailToKey[cleanEmail] ?: userId
                 else -> userId
             }
-            val resolvedRole = if (localAuth.isSuperAdminEmail(cleanEmail)) {
-                UserRole.SUPER_ADMIN.name
-            } else {
-                UserRole.STUDENT.name
-            }
             val existing = users[canonicalTargetId]
+            val localAccountRole = localAuth.getAccount(cleanEmail)?.role
+            val resolvedRole = when {
+                localAuth.isSuperAdminEmail(cleanEmail) -> UserRole.SUPER_ADMIN.name
+                existing != null && UserRole.fromRaw(existing.role) != UserRole.SUPER_ADMIN ->
+                    UserRole.fromRaw(existing.role).name
+                localAccountRole != null && localAccountRole != UserRole.SUPER_ADMIN ->
+                    localAccountRole.name
+                else -> UserRole.STUDENT.name
+            }
             val notifs = snap.notificationsByUser.toMutableMap()
 
             val finalProfile = if (existing == null) {
@@ -286,7 +321,14 @@ class LocalLmsStore(context: Context) {
                     emailToKey[cleanEmail] ?: LocalAuthManager.deterministicUid(cleanEmail)
                 }
                 val existing = users[targetId]
-                val effectiveRole = if (isAdmin) UserRole.SUPER_ADMIN.name else UserRole.STUDENT.name
+                val cloudRole = UserRole.fromRaw(cloud.role)
+                val existingRole = existing?.let { UserRole.fromRaw(it.role) }
+                val effectiveRole = when {
+                    isAdmin -> UserRole.SUPER_ADMIN.name
+                    cloudRole == UserRole.ADMIN || cloudRole == UserRole.INSTRUCTOR -> cloudRole.name
+                    existingRole == UserRole.ADMIN || existingRole == UserRole.INSTRUCTOR -> existingRole.name
+                    else -> UserRole.STUDENT.name
+                }
 
                 if (existing == null) {
                     users[targetId] = cloud.copy(
@@ -699,8 +741,15 @@ class LocalLmsStore(context: Context) {
         studentName: String,
         course: Course,
         tier: String,
-        paymentReference: String
+        paymentReference: String,
+        certificateCode: String,
+        verifyUrl: String,
+        issueDate: String,
+        finalScore: Long
     ): Result<CertificateRecord> {
+        if (certificateCode.isBlank() || verifyUrl.isBlank()) {
+            return Result.failure(IllegalStateException("Could not issue certificate, please try again"))
+        }
         val snap = _snapshot.value
         val enrollment = snap.enrollmentsByUser[userId].orEmpty().firstOrNull { it.courseId == course.id }
         if (enrollment == null || enrollment.progressPercent < 100L || !enrollment.examPassed) {
@@ -713,11 +762,12 @@ class LocalLmsStore(context: Context) {
         }
 
         val existing = snap.certificates.firstOrNull { it.userId == userId && it.courseId == course.id }
-        if (existing != null) return Result.success(existing)
+        if (existing != null && existing.verifyUrl.isNotBlank()) return Result.success(existing)
 
-        val dateStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-        val certNum = "DTA-${SimpleDateFormat("yyyy", Locale.US).format(Date())}-${UUID.randomUUID().toString().take(6).uppercase(Locale.US)}"
-        val verifyCode = "VRF_${UUID.randomUUID().toString().replace("-", "").take(16).uppercase(Locale.US)}"
+        val cleanCode = certificateCode.trim().take(100)
+        val cleanUrl = verifyUrl.trim().take(500)
+        val cleanDate = issueDate.trim().take(40)
+        val cleanScore = finalScore.coerceIn(0L, 100L)
         val certId = "cert_${userId.take(10)}_${course.id}"
         val created = CertificateRecord(
             id = certId,
@@ -726,18 +776,20 @@ class LocalLmsStore(context: Context) {
             courseId = course.id,
             courseName = course.title.take(150),
             academyName = course.academyName.take(120),
-            certificateNumber = certNum,
-            verificationCode = verifyCode,
+            certificateNumber = cleanCode,
+            verificationCode = cleanCode,
+            verifyUrl = cleanUrl,
+            finalScore = cleanScore,
             certificateLevel = tier,
             organizationName = "DEBELS ICT SOLUTIONS",
-            issuedDateText = dateStr,
+            issuedDateText = cleanDate,
             status = "VALID",
             publicVerifiable = true,
             paymentReference = paymentReference.take(120)
         )
 
         updateSnapshot { cur ->
-            val certs = cur.certificates.toMutableList().apply { add(0, created) }
+            val certs = cur.certificates.filterNot { it.id == certId }.toMutableList().apply { add(0, created) }
             val enrMap = cur.enrollmentsByUser.toMutableMap()
             val enrList = enrMap[userId].orEmpty().toMutableList()
             val eIdx = enrList.indexOfFirst { it.courseId == course.id }
@@ -748,7 +800,7 @@ class LocalLmsStore(context: Context) {
             val notifs = addNotification(
                 cur.notificationsByUser,
                 userId,
-                "Certificate Issued: $certNum",
+                "Certificate Issued: $cleanCode",
                 "Your $tier certificate for ${course.title} is ready for PDF download and QR verification.",
                 "CERTIFICATE"
             )
@@ -761,7 +813,11 @@ class LocalLmsStore(context: Context) {
         val clean = query.trim()
         if (clean.isBlank()) return null
         return _snapshot.value.certificates.firstOrNull {
-            it.publicVerifiable && (it.verificationCode.equals(clean, ignoreCase = true) || it.certificateNumber.equals(clean, ignoreCase = true))
+            it.publicVerifiable && (
+                it.verificationCode.equals(clean, ignoreCase = true) ||
+                    it.certificateNumber.equals(clean, ignoreCase = true) ||
+                    it.verifyUrl.equals(clean, ignoreCase = true)
+                )
         }
     }
 
@@ -838,30 +894,59 @@ class LocalLmsStore(context: Context) {
         durationHours: Long,
         priceNgn: Long,
         certificateTier: String,
-        instructorName: String
-    ) {
-        updateSnapshot { snap ->
+        instructorName: String,
+        courseCode: String = "",
+        category: String = "",
+        thumbnailUrl: String = "",
+        learningObjectives: List<String> = emptyList(),
+        status: String = "PUBLISHED"
+    ): Course {
+        return updateSnapshot { snap ->
             val id = "crs_${UUID.randomUUID().toString().take(8)}"
             val list = snap.customCourses.toMutableList()
-            list.add(
-                Course(
-                    id = id,
-                    academyId = academy.id,
-                    academyName = academy.title,
-                    title = title.trim().take(150),
-                    summary = summary.trim().take(1500),
-                    level = level,
-                    durationHours = durationHours.coerceIn(1L, 1000L),
-                    priceNgn = priceNgn.coerceAtLeast(0L),
-                    certificateTier = certificateTier,
-                    instructorId = actorId,
-                    instructorName = instructorName.ifBlank { "Debels Faculty" }.take(120),
-                    prerequisites = "None",
-                    lessonCount = 1L,
-                    published = true
-                )
+            val course = Course(
+                id = id,
+                academyId = academy.id,
+                academyName = academy.title,
+                courseCode = courseCode.trim().ifBlank { "DTA-${200 + list.size}" }.take(24),
+                title = title.trim().take(150),
+                summary = summary.trim().take(1500),
+                category = category.trim().ifBlank { academy.title }.take(100),
+                thumbnailUrl = thumbnailUrl.trim().take(400),
+                learningObjectives = learningObjectives.take(10),
+                status = status.ifBlank { "PUBLISHED" },
+                level = level,
+                durationHours = durationHours.coerceIn(1L, 1000L),
+                priceNgn = priceNgn.coerceAtLeast(0L),
+                certificateTier = certificateTier,
+                instructorId = actorId,
+                instructorName = instructorName.ifBlank { "Debels Faculty" }.take(120),
+                prerequisites = "None",
+                lessonCount = 1L,
+                published = status != "DRAFT" && status != "ARCHIVED"
             )
+            list.add(course)
             val logs = addAuditLog(snap.auditLogs, actorEmail, "CREATE_COURSE", "course", id, "Created course $title")
+            snap.copy(customCourses = list, auditLogs = logs) to course
+        }
+    }
+
+    fun upsertCourseDetails(actorEmail: String, course: Course) {
+        updateSnapshot { snap ->
+            val list = snap.customCourses.toMutableList()
+            val idx = list.indexOfFirst { it.id == course.id }
+            val normalized = course.copy(
+                published = course.status != "DRAFT" && course.status != "ARCHIVED"
+            )
+            if (idx >= 0) list[idx] = normalized else list.add(normalized)
+            val logs = addAuditLog(
+                snap.auditLogs,
+                actorEmail,
+                "UPDATE_COURSE",
+                "course",
+                course.id,
+                "Updated course '${course.title}' (${course.status})"
+            )
             snap.copy(customCourses = list, auditLogs = logs) to Unit
         }
     }
@@ -1282,6 +1367,8 @@ class LocalLmsStore(context: Context) {
                         put("academyName", c.academyName)
                         put("certificateNumber", c.certificateNumber)
                         put("verificationCode", c.verificationCode)
+                        put("verifyUrl", c.verifyUrl)
+                        put("finalScore", c.finalScore)
                         put("certificateLevel", c.certificateLevel)
                         put("issuedDateText", c.issuedDateText)
                         put("status", c.status)
@@ -1316,14 +1403,22 @@ class LocalLmsStore(context: Context) {
                         put("id", c.id)
                         put("academyId", c.academyId)
                         put("academyName", c.academyName)
+                        put("courseCode", c.courseCode)
                         put("title", c.title)
                         put("summary", c.summary)
+                        put("category", c.category)
+                        put("thumbnailUrl", c.thumbnailUrl)
+                        put("learningObjectives", JSONArray(c.learningObjectives))
+                        put("status", c.status)
                         put("level", c.level)
                         put("durationHours", c.durationHours)
                         put("priceNgn", c.priceNgn)
                         put("certificateTier", c.certificateTier)
                         put("instructorId", c.instructorId)
                         put("instructorName", c.instructorName)
+                        put("prerequisites", c.prerequisites)
+                        put("lessonCount", c.lessonCount)
+                        put("published", c.published)
                     }
                 )
             }
@@ -1483,6 +1578,8 @@ class LocalLmsStore(context: Context) {
             }
             root.put("completedUnitActivitiesByUser", compActsObj)
 
+            ModularJsonCodec.writeModularSlice(root, snap.modularLms)
+
             val serializedJson = root.toString()
             val sealedPayload = AppSecurityHardening.wrapSealedJson(serializedJson)
             val durablePayload = AppSecurityHardening.wrapDurableJson(serializedJson)
@@ -1545,7 +1642,12 @@ class LocalLmsStore(context: Context) {
                     val k = keys.next()
                     val u = obj.optJSONObject(k) ?: continue
                     val storedEmail = u.optString("email", "")
-                    val cleanRole = if (localAuth.isSuperAdminEmail(storedEmail)) UserRole.SUPER_ADMIN.name else UserRole.STUDENT.name
+                    val storedRole = UserRole.fromRaw(u.optString("role", UserRole.STUDENT.name))
+                    val cleanRole = when {
+                        localAuth.isSuperAdminEmail(storedEmail) -> UserRole.SUPER_ADMIN.name
+                        storedRole == UserRole.SUPER_ADMIN -> UserRole.STUDENT.name
+                        else -> storedRole.name
+                    }
                     users[k] = UserProfile(
                         id = k,
                         userId = u.optString("userId", k),
@@ -1740,6 +1842,8 @@ class LocalLmsStore(context: Context) {
                             academyName = c.optString("academyName"),
                             certificateNumber = c.optString("certificateNumber"),
                             verificationCode = c.optString("verificationCode"),
+                            verifyUrl = c.optString("verifyUrl"),
+                            finalScore = c.optLong("finalScore", 0L),
                             certificateLevel = c.optString("certificateLevel", "STANDARD"),
                             issuedDateText = c.optString("issuedDateText"),
                             status = c.optString("status", "VALID"),
@@ -1778,20 +1882,32 @@ class LocalLmsStore(context: Context) {
             root.optJSONArray("customCourses")?.let { arr ->
                 for (i in 0 until arr.length()) {
                     val c = arr.optJSONObject(i) ?: continue
+                    val objs = mutableListOf<String>()
+                    c.optJSONArray("learningObjectives")?.let { oArr ->
+                        for (j in 0 until oArr.length()) objs.add(oArr.optString(j))
+                    }
+                    val statusVal = c.optString("status", "PUBLISHED")
                     customCourses.add(
                         Course(
                             id = c.optString("id"),
                             academyId = c.optString("academyId"),
                             academyName = c.optString("academyName"),
+                            courseCode = c.optString("courseCode"),
                             title = c.optString("title"),
                             summary = c.optString("summary"),
+                            category = c.optString("category"),
+                            thumbnailUrl = c.optString("thumbnailUrl"),
+                            learningObjectives = objs,
+                            status = statusVal,
                             level = c.optString("level", "BEGINNER"),
                             durationHours = c.optLong("durationHours", 20L),
                             priceNgn = c.optLong("priceNgn", 0L),
                             certificateTier = c.optString("certificateTier", "STANDARD"),
                             instructorId = c.optString("instructorId"),
                             instructorName = c.optString("instructorName"),
-                            published = true
+                            prerequisites = c.optString("prerequisites", "None"),
+                            lessonCount = c.optLong("lessonCount", 4L),
+                            published = c.optBoolean("published", statusVal == "PUBLISHED")
                         )
                     )
                 }
@@ -1995,6 +2111,8 @@ class LocalLmsStore(context: Context) {
                 }
             }
 
+            val modularLms = ModularJsonCodec.readModularSlice(root)
+
             return LocalLmsSnapshot(
                 users = users,
                 enrollmentsByUser = enrollmentsByUser,
@@ -2015,7 +2133,8 @@ class LocalLmsStore(context: Context) {
                 customQuestionsByExam = customQuestionsByExam,
                 deletedQuestionIdsByExam = deletedQuestionIdsByExam,
                 plannedUnitActivities = plannedUnitActivities,
-                completedUnitActivitiesByUser = completedUnitActivitiesByUser
+                completedUnitActivitiesByUser = completedUnitActivitiesByUser,
+                modularLms = modularLms
             )
     }
 
@@ -2042,10 +2161,11 @@ class LocalLmsStore(context: Context) {
                 if (key.isNotBlank()) uidRemap[key] = targetId
                 if (profile.userId.isNotBlank()) uidRemap[profile.userId] = targetId
 
-                val normalizedRole = if (cleanEmail == LocalAuthManager.SUPER_ADMIN_EMAIL) {
-                    UserRole.SUPER_ADMIN.name
-                } else {
-                    UserRole.STUDENT.name
+                val existingRole = UserRole.fromRaw(profile.role)
+                val normalizedRole = when {
+                    cleanEmail == LocalAuthManager.SUPER_ADMIN_EMAIL -> UserRole.SUPER_ADMIN.name
+                    existingRole == UserRole.SUPER_ADMIN -> UserRole.STUDENT.name
+                    else -> existingRole.name
                 }
                 val existing = mergedUsers[targetId]
                 mergedUsers[targetId] = if (existing == null) {

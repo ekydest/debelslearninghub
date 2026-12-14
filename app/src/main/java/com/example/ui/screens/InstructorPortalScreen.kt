@@ -52,8 +52,10 @@ import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.EmeraldVerified
 import com.example.ui.theme.SubtlePurple
 import com.example.ui.viewmodel.AcademyDashboardState
+import com.example.ui.viewmodel.ModularCourseController
 
 private enum class InstructorTab(val label: String) {
+    COURSE_STUDIO("Modular & AI Video"),
     COURSES("My Courses"),
     LAB_GRADING("Grade Labs"),
     EXAM_GRADING("Grade Exams"),
@@ -63,12 +65,13 @@ private enum class InstructorTab(val label: String) {
 @Composable
 fun InstructorPortalScreen(
     state: AcademyDashboardState,
+    modular: ModularCourseController,
     onCreateCourse: (Academy, String, String, String, Long, Long, String) -> Unit,
     onGradeLab: (String, Long, String) -> Unit,
     onGradeExam: (String, Long, String) -> Unit,
     onOpenCourse: (Course) -> Unit
 ) {
-    var activeTab by remember { mutableStateOf(InstructorTab.COURSES) }
+    var activeTab by remember { mutableStateOf(InstructorTab.COURSE_STUDIO) }
     val assignedCourses = remember(state.courses, state.currentUserCoursesFilter()) {
         state.courses
     }
@@ -91,6 +94,7 @@ fun InstructorPortalScreen(
             }
 
             when (activeTab) {
+                InstructorTab.COURSE_STUDIO -> ModularCourseStudioScreen(state = state, modular = modular)
                 InstructorTab.COURSES -> LazyColumn(
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -99,17 +103,20 @@ fun InstructorPortalScreen(
                         Text("Instructor Portal • ${state.profile?.fullName ?: "Faculty"}", style = MaterialTheme.typography.headlineMedium)
                     }
                     items(assignedCourses, key = { it.id }) { course ->
+                        val customLessons = state.customLessonsByCourse[course.id].orEmpty()
+                        val modCount = modular.resolveModules(course, customLessons).size
+                        val subCount = modular.resolveSubmodules(course, customLessons).size
                         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text(course.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                                     StatusBadge(course.level, ElectricBlue)
                                 }
-                                Text("${course.academyName} • ${course.durationHours}h", style = MaterialTheme.typography.bodySmall)
+                                Text("${course.academyName} • $modCount modules • $subCount submodules • ${course.durationHours}h", style = MaterialTheme.typography.bodySmall)
                                 Button(onClick = { onOpenCourse(course) }) {
                                     Icon(Icons.Default.School, contentDescription = null)
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Preview Lessons & Labs")
+                                    Text("Preview Modules & Labs")
                                 }
                             }
                         }

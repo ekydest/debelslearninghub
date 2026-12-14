@@ -82,11 +82,19 @@ class LocalAuthManager(context: Context) {
         } else {
             obj.optString("uid", "").ifBlank { deterministicUid(clean) }
         }
+        val storedRole = UserRole.fromRaw(obj.optString("role", UserRole.STUDENT.name))
+        val resolvedRole = if (isSuperAdminEmail(clean)) {
+            UserRole.SUPER_ADMIN
+        } else if (storedRole == UserRole.SUPER_ADMIN) {
+            UserRole.STUDENT
+        } else {
+            storedRole
+        }
         return LocalAccount(
             uid = canonicalUid,
             email = clean,
             fullName = obj.optString("fullName", defaultDisplayName(clean)),
-            role = if (isSuperAdminEmail(clean)) UserRole.SUPER_ADMIN else UserRole.STUDENT,
+            role = resolvedRole,
             externalFirebaseUid = obj.optString("externalFirebaseUid", "").ifBlank { null }
         )
     }
@@ -164,10 +172,13 @@ class LocalAuthManager(context: Context) {
         ensureSuperAdminSeeded()
         val accounts = readAccountsMap()
         val record = accounts.optJSONObject(cleanEmail)
-            ?: return Result.failure(IllegalStateException("No account found for $cleanEmail. Tap 'New student? Register account' to sign up."))
+            ?: return Result.failure(IllegalStateException("No account found for $cleanEmail. Tap 'Register' above to create an account."))
 
         val salt = record.optString("salt", "")
         val expectedHash = record.optString("passwordHash", "")
+        if (expectedHash.isBlank()) {
+            return Result.failure(IllegalStateException("This account uses Google Sign-In. Tap 'Continue with Google' above to sign in."))
+        }
         val matches = verifyPasswordAgainstStored(password, salt, expectedHash)
 
         if (!matches) {
@@ -201,11 +212,17 @@ class LocalAuthManager(context: Context) {
         } else {
             record.optString("uid", "").ifBlank { deterministicUid(cleanEmail) }
         }
+        val storedRole = UserRole.fromRaw(record.optString("role", UserRole.STUDENT.name))
+        val resolvedRole = when {
+            isSuperAdminEmail(cleanEmail) -> UserRole.SUPER_ADMIN
+            storedRole == UserRole.SUPER_ADMIN -> UserRole.STUDENT
+            else -> storedRole
+        }
         val account = LocalAccount(
             uid = canonicalUid,
             email = cleanEmail,
             fullName = record.optString("fullName", defaultDisplayName(cleanEmail)),
-            role = if (isSuperAdminEmail(cleanEmail)) UserRole.SUPER_ADMIN else UserRole.STUDENT,
+            role = resolvedRole,
             externalFirebaseUid = record.optString("externalFirebaseUid", "").ifBlank { null }
         )
         setActiveSessionEmail(cleanEmail)
@@ -221,10 +238,11 @@ class LocalAuthManager(context: Context) {
         val cleanEmail = normalizeEmail(email)
         val accounts = readAccountsMap()
         val existing = accounts.optJSONObject(cleanEmail)
-        val role = if (isSuperAdminEmail(cleanEmail)) {
-            UserRole.SUPER_ADMIN
-        } else {
-            UserRole.STUDENT
+        val existingRole = UserRole.fromRaw(existing?.optString("role"))
+        val role = when {
+            isSuperAdminEmail(cleanEmail) -> UserRole.SUPER_ADMIN
+            existing != null && existingRole != UserRole.SUPER_ADMIN -> existingRole
+            else -> UserRole.STUDENT
         }
         // Keep primary academy UID immutable across Email/Password and Google Sign-In
         val canonicalUid = if (isSuperAdminEmail(cleanEmail)) {
@@ -304,8 +322,7 @@ class LocalAuthManager(context: Context) {
         if (isSuperAdminEmail(cleanEmail)) return
         val accounts = readAccountsMap()
         val record = accounts.optJSONObject(cleanEmail) ?: return
-        // Single-admin enforcement: all non-super-admin accounts remain STUDENT on LMS portal
-        val enforced = if (newRole == UserRole.SUPER_ADMIN || newRole == UserRole.ADMIN) UserRole.STUDENT else UserRole.STUDENT
+        val enforced = if (newRole == UserRole.SUPER_ADMIN) UserRole.STUDENT else newRole
         record.put("role", enforced.name)
         accounts.put(cleanEmail, record)
         saveAccountsMap(accounts)
@@ -343,13 +360,13 @@ class LocalAuthManager(context: Context) {
                 dirty = true
             }
         }
-        // Sanitize any legacy accounts that previously held admin roles
+        // Prevent any non-super-admin account from holding SUPER_ADMIN while keeping INSTRUCTOR/ADMIN/STUDENT
         val keys = accounts.keys()
         while (keys.hasNext()) {
             val k = keys.next()
             if (normalizeEmail(k) != SUPER_ADMIN_EMAIL) {
                 val rec = accounts.optJSONObject(k)
-                if (rec != null && rec.optString("role") != UserRole.STUDENT.name) {
+                if (rec != null && rec.optString("role") == UserRole.SUPER_ADMIN.name) {
                     rec.put("role", UserRole.STUDENT.name)
                     accounts.put(k, rec)
                     dirty = true

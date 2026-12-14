@@ -1,0 +1,13 @@
+{
+  "name": "debels-academy-video-relay",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Secure backend relay for external AI video rendering and cloud media storage without exposing API keys to Android or browser clients.",
+  "scripts": {
+    "start": "node video-pipeline-server.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

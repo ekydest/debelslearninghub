@@ -47,3 +47,9 @@
 -dontwarn com.google.zxing.**
 -dontwarn java.awt.**
 -dontwarn javax.naming.**
+
+# Keep modular AI, media, and Firebase AI Logic / App Check models
+-keep class com.example.ai.** { *; }
+-keep class com.example.media.** { *; }
+-keep class com.google.firebase.ai.** { *; }
+-keep class com.google.firebase.appcheck.** { *; }

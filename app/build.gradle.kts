@@ -16,8 +16,15 @@ android {
     applicationId = "com.aistudio.debelsacademy.kvrtxm"
     minSdk = 24
     targetSdk = 36
-    versionCode = 9
-    versionName = "1.1.3"
+    versionCode = 10
+    versionName = "2.0.0"
+
+    val configuredRepo = (project.findProperty("GITHUB_REPOSITORY") as? String)
+      ?.trim()
+      ?.takeIf { it.contains("/") }
+      ?: System.getenv("GITHUB_REPOSITORY")?.trim()?.takeIf { it.contains("/") }
+      ?: "destinyabels/debels-tech-academy"
+    buildConfigField("String", "GITHUB_REPOSITORY", "\"$configuredRepo\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -82,6 +89,10 @@ secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
+  ignoreList.add("AI_VIDEO_PROVIDER_URL")
+  ignoreList.add("AI_VIDEO_PROVIDER_API_KEY")
+  ignoreList.add("MEDIA_STORAGE_UPLOAD_URL")
+  ignoreList.add("MEDIA_STORAGE_API_KEY")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
@@ -113,15 +124,15 @@ dependencies {
   // implementation(libs.androidx.room.runtime)
   implementation(libs.coil.compose)
   // implementation(libs.converter.moshi)
-  // implementation(libs.firebase.ai)
+  implementation(libs.firebase.ai)
   implementation(libs.firebase.firestore)
   implementation(libs.firebase.auth)
   implementation(libs.androidx.credentials)
   implementation(libs.androidx.credentials.play.services)
   implementation(libs.googleid)
   implementation(libs.zxing.core)
-  // implementation(libs.firebase.appcheck.recaptcha)
-  // implementation(libs.firebase.appcheck.debug)
+  implementation(libs.firebase.appcheck.recaptcha)
+  implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   // implementation(libs.logging.interceptor)

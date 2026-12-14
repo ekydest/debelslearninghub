@@ -79,14 +79,7 @@ import com.example.ui.theme.AcademicGold
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.EmeraldVerified
 import com.example.ui.theme.SubtlePurple
-import com.google.firebase.FirebaseNetworkException
-import com.google.firebase.auth.FirebaseAuthException
-import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
-import com.google.firebase.auth.FirebaseAuthInvalidUserException
-import com.google.firebase.auth.FirebaseAuthUserCollisionException
-import com.google.firebase.auth.userProfileChangeRequest
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.tasks.await
 
 @Composable
 fun AuthScreen(
@@ -303,7 +296,7 @@ private fun AuthSignInCard(
                 )
             }
             Text(
-                text = "Sign in with Google or register directly with your Email & Password to access all 7 Academies, labs, exams & certificates.",
+                text = "Sign in with Google for cloud-synced learning, or use Email & Password below for local and academy admin access.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -417,7 +410,6 @@ private fun AuthSignInCard(
                     isEmailSubmitting = true
                     scope.launch {
                         try {
-                            val auth = if (firebaseAvailable) FirebaseSafety.safeAuth(context) else null
                             if (isRegisterMode) {
                                 val localReg = localAuth.registerAccount(
                                     fullName = fullName,
@@ -426,112 +418,15 @@ private fun AuthSignInCard(
                                 )
                                 if (localReg.isFailure) {
                                     onAuthError(localReg.exceptionOrNull()?.localizedMessage ?: "Registration failed.")
-                                    return@launch
-                                }
-                                if (auth != null && isInternetAvailable(context)) {
-                                    try {
-                                        val res = auth.createUserWithEmailAndPassword(cleanEmail, password).await()
-                                        res.user?.let { fbUser ->
-                                            runCatching {
-                                                fbUser.updateProfile(
-                                                    userProfileChangeRequest { displayName = fullName.trim() }
-                                                ).await()
-                                            }
-                                            localAuth.syncExternalAccount(
-                                                email = cleanEmail,
-                                                fullName = fullName.trim(),
-                                                passwordIfKnown = password,
-                                                preferredUid = fbUser.uid
-                                            )
-                                        }
-                                    } catch (collision: FirebaseAuthUserCollisionException) {
-                                        onAuthError("This email is already registered. Switch to Sign In and enter your password.")
-                                        return@launch
-                                    } catch (e: FirebaseAuthException) {
-                                        if (e.errorCode != "ERROR_OPERATION_NOT_ALLOWED") {
-                                            // Keep local account active even if network/firebase temporarily errors, unless invalid email
-                                            if (e.errorCode == "ERROR_INVALID_EMAIL" || e.errorCode == "ERROR_WEAK_PASSWORD") {
-                                                onAuthError(e.localizedMessage ?: "Invalid registration details.")
-                                                return@launch
-                                            }
-                                        }
-                                    } catch (_: Throwable) {
-                                        // Offline or disabled provider fallback continues with verified local account
-                                    }
-                                }
-                                onAuthSuccess(cleanEmail)
-                            } else {
-                                // Sign In Flow
-                                if (auth != null && isInternetAvailable(context)) {
-                                    try {
-                                        val res = auth.signInWithEmailAndPassword(cleanEmail, password).await()
-                                        val user = res.user
-                                        localAuth.syncExternalAccount(
-                                            email = cleanEmail,
-                                            fullName = user?.displayName,
-                                            passwordIfKnown = password,
-                                            preferredUid = user?.uid
-                                        )
-                                        onAuthSuccess(cleanEmail)
-                                        return@launch
-                                    } catch (e: FirebaseAuthInvalidUserException) {
-                                        val localRes = localAuth.verifyCredentials(cleanEmail, password)
-                                        if (localRes.isSuccess) {
-                                            onAuthSuccess(cleanEmail)
-                                        } else {
-                                            onAuthError(localRes.exceptionOrNull()?.localizedMessage ?: "No account found for $cleanEmail.")
-                                        }
-                                        return@launch
-                                    } catch (e: FirebaseAuthInvalidCredentialsException) {
-                                        val localRes = localAuth.verifyCredentials(cleanEmail, password)
-                                        if (localRes.isSuccess) {
-                                            onAuthSuccess(cleanEmail)
-                                        } else {
-                                            onAuthError("Incorrect email or password. Please check your credentials.")
-                                        }
-                                        return@launch
-                                    } catch (e: FirebaseAuthException) {
-                                        if (e.errorCode == "ERROR_OPERATION_NOT_ALLOWED") {
-                                            val localRes = localAuth.verifyCredentials(cleanEmail, password)
-                                            if (localRes.isSuccess) {
-                                                onAuthSuccess(cleanEmail)
-                                            } else {
-                                                onAuthError(localRes.exceptionOrNull()?.localizedMessage ?: "Incorrect email or password.")
-                                            }
-                                            return@launch
-                                        } else {
-                                            val localRes = localAuth.verifyCredentials(cleanEmail, password)
-                                            if (localRes.isSuccess) {
-                                                onAuthSuccess(cleanEmail)
-                                            } else {
-                                                onAuthError(e.localizedMessage ?: "Sign in failed.")
-                                            }
-                                            return@launch
-                                        }
-                                    } catch (_: FirebaseNetworkException) {
-                                        val localRes = localAuth.verifyCredentials(cleanEmail, password)
-                                        if (localRes.isSuccess) {
-                                            onAuthSuccess(cleanEmail)
-                                        } else {
-                                            onAuthError(localRes.exceptionOrNull()?.localizedMessage ?: "Network unavailable and credentials could not be verified.")
-                                        }
-                                        return@launch
-                                    } catch (_: Throwable) {
-                                        val localRes = localAuth.verifyCredentials(cleanEmail, password)
-                                        if (localRes.isSuccess) {
-                                            onAuthSuccess(cleanEmail)
-                                        } else {
-                                            onAuthError(localRes.exceptionOrNull()?.localizedMessage ?: "Incorrect email or password.")
-                                        }
-                                        return@launch
-                                    }
                                 } else {
-                                    val localRes = localAuth.verifyCredentials(cleanEmail, password)
-                                    if (localRes.isSuccess) {
-                                        onAuthSuccess(cleanEmail)
-                                    } else {
-                                        onAuthError(localRes.exceptionOrNull()?.localizedMessage ?: "Incorrect email or password.")
-                                    }
+                                    onAuthSuccess(cleanEmail)
+                                }
+                            } else {
+                                val localRes = localAuth.verifyCredentials(cleanEmail, password)
+                                if (localRes.isSuccess) {
+                                    onAuthSuccess(cleanEmail)
+                                } else {
+                                    onAuthError(localRes.exceptionOrNull()?.localizedMessage ?: "Incorrect email or password.")
                                 }
                             }
                         } finally {

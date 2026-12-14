@@ -129,16 +129,28 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun certificate_verification_connects_to_official_debelsictsolutions_website() {
-        assertEquals("https://debelsictsolutions.com.ng", com.example.util.QrAndPdfGenerator.verificationUrlFor(""))
+    fun remote_certificate_issuer_endpoint_date_and_https_validation() {
         assertEquals(
-            "https://debelsictsolutions.com.ng/?verify=DTA-2026-001",
-            com.example.util.QrAndPdfGenerator.verificationUrlFor("DTA-2026-001")
+            "https://wgfkhgismsezfyetyiws.supabase.co/functions/v1/issue-certificate",
+            com.example.util.CertificateIssuerService.ISSUE_CERTIFICATE_ENDPOINT
         )
-        assertTrue(com.example.security.AppSecurityHardening.verifyOfficialWebsiteUrl("https://debelsictsolutions.com.ng/?verify=DTA-1"))
-        assertTrue(com.example.security.AppSecurityHardening.verifyOfficialWebsiteUrl("https://www.debelsictsolutions.com.ng"))
-        assertFalse(com.example.security.AppSecurityHardening.verifyOfficialWebsiteUrl("http://debelsictsolutions.com.ng"))
-        assertFalse(com.example.security.AppSecurityHardening.verifyOfficialWebsiteUrl("https://evil.com/?next=debelsictsolutions.com.ng"))
+        assertEquals(
+            "Could not issue certificate, please try again",
+            com.example.util.CertificateIssuerService.ISSUANCE_FAILED_MESSAGE
+        )
+        assertEquals(
+            "2026-12-13",
+            com.example.util.CertificateIssuerService.todayIsoDate(
+                java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).parse("2026-12-13")!!
+            )
+        )
+
+        assertTrue(com.example.security.AppSecurityHardening.verifyTrustedHttpsUrl("https://wgfkhgismsezfyetyiws.supabase.co/functions/v1/issue-certificate"))
+        assertTrue(com.example.security.AppSecurityHardening.verifyTrustedHttpsUrl("https://verify.example.org/cert/CERT-2026-9910"))
+        assertFalse(com.example.security.AppSecurityHardening.verifyTrustedHttpsUrl("http://wgfkhgismsezfyetyiws.supabase.co/functions/v1/issue-certificate"))
+        assertFalse(com.example.security.AppSecurityHardening.verifyTrustedHttpsUrl("https://127.0.0.1/cert"))
+        assertFalse(com.example.security.AppSecurityHardening.verifyTrustedHttpsUrl("https://localhost/cert"))
+        assertFalse(com.example.security.AppSecurityHardening.verifyTrustedHttpsUrl("https://user@verify.example.org/cert"))
     }
 
     @Test
@@ -222,12 +234,81 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun release_issues_catalog_provides_current_version_fallback() {
-        val fallback = com.example.util.AppUpdateChecker.bundledFallbackCatalog("1.1.3")
+    fun release_issues_catalog_and_github_resilience_parsers_work() {
+        assertEquals("2.0.0", BuildConfig.VERSION_NAME)
+        assertTrue(BuildConfig.VERSION_CODE >= 10)
+
+        val fallback = com.example.util.AppUpdateChecker.bundledFallbackCatalog("2.0.0")
         assertTrue(fallback.isOfflineFallback)
         assertEquals(1, fallback.entries.size)
-        assertEquals("v1.1.3", fallback.entries.first().tagName)
+        assertEquals("v2.0.0", fallback.entries.first().tagName)
         assertTrue(fallback.entries.first().isCurrentVersion)
         assertFalse(fallback.entries.first().isNewerThanInstalled)
+
+        assertEquals(
+            "destinyabels/debels-tech-academy",
+            com.example.util.AppUpdateChecker.normalizeGitHubRepo("https://github.com/destinyabels/debels-tech-academy/releases")
+        )
+        assertEquals(
+            "owner/my-repo",
+            com.example.util.AppUpdateChecker.normalizeGitHubRepo("owner/my-repo.git")
+        )
+        assertEquals(null, com.example.util.AppUpdateChecker.normalizeGitHubRepo("invalid repo"))
+
+        val atomSample = """
+            <feed xmlns="http://www.w3.org/2005/Atom">
+              <entry>
+                <title>Debels Tech Academy v2.1.0</title>
+                <link rel="alternate" type="text/html" href="https://github.com/owner/my-repo/releases/tag/v2.1.0"/>
+                <updated>2026-12-20T10:00:00Z</updated>
+                <content type="html">&lt;p&gt;Added offline lab sync.&lt;/p&gt;</content>
+              </entry>
+              <entry>
+                <title>Debels Tech Academy v2.0.0</title>
+                <link rel="alternate" type="text/html" href="https://github.com/owner/my-repo/releases/tag/v2.0.0"/>
+                <updated>2026-12-14T06:00:00Z</updated>
+                <content type="html">&lt;p&gt;Modular AI video studio.&lt;/p&gt;</content>
+              </entry>
+            </feed>
+        """.trimIndent()
+        val atomEntries = com.example.util.AppUpdateChecker.parseAtomReleasesXml(
+            atomXml = atomSample,
+            repoSlug = "owner/my-repo",
+            currentVersion = "2.0.0"
+        )
+        assertEquals(2, atomEntries.size)
+        assertEquals("2.1.0", atomEntries[0].versionName)
+        assertTrue(atomEntries[0].isNewerThanInstalled)
+        assertFalse(atomEntries[0].isCurrentVersion)
+        assertTrue(atomEntries[0].summaryNotes.contains("Added offline lab sync."))
+        assertTrue(atomEntries[1].isCurrentVersion)
+
+        val cmsList = listOf(
+            com.example.data.model.CmsContent(
+                id = "cms_github_repo_config",
+                contentType = "ANNOUNCEMENT",
+                slug = com.example.util.AppUpdateChecker.CMS_SLUG_GITHUB_REPO_CONFIG,
+                title = "https://github.com/destinyabels/debels-academy-app",
+                subtitle = "GitHub Auto-Update Source",
+                published = true
+            ),
+            com.example.data.model.CmsContent(
+                id = "cms_rel_210",
+                contentType = "ANNOUNCEMENT",
+                slug = "app-release-v2.1.0",
+                title = "Debels Tech Academy v2.1.0",
+                subtitle = "https://github.com/destinyabels/debels-academy-app/releases/download/v2.1.0/debels-tech-academy-v2.1.0-release.apk",
+                body = "Cloud-synced release build.",
+                published = true
+            )
+        )
+        assertEquals(
+            "destinyabels/debels-academy-app",
+            com.example.util.AppUpdateChecker.extractRepoOverrideFromCms(cmsList)
+        )
+        val cmsReleases = com.example.util.AppUpdateChecker.parseCmsReleaseEntries(cmsList, "2.0.0")
+        assertEquals(1, cmsReleases.size)
+        assertTrue(cmsReleases[0].isNewerThanInstalled)
+        assertTrue(cmsReleases[0].releaseInfo.isDirectApk)
     }
 }

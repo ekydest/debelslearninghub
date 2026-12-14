@@ -18,29 +18,20 @@ import com.example.security.AppSecurityHardening
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
+import android.net.Uri
 import java.io.File
 import java.io.FileOutputStream
-import java.net.URLEncoder
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
 object QrAndPdfGenerator {
 
-    const val OFFICIAL_WEBSITE_URL = "https://debelsictsolutions.com.ng"
-
-    fun verificationUrlFor(verificationCode: String): String {
-        val clean = verificationCode.trim()
-        if (clean.isBlank()) return OFFICIAL_WEBSITE_URL
-        val encoded = URLEncoder.encode(clean, "UTF-8").replace("+", "%20")
-        return "$OFFICIAL_WEBSITE_URL/?verify=$encoded"
-    }
-
-    fun openWebsiteVerification(context: Context, codeOrQuery: String = "") {
-        val targetUrl = verificationUrlFor(codeOrQuery)
-        if (!AppSecurityHardening.verifyOfficialWebsiteUrl(targetUrl)) return
+    fun openVerifyUrl(context: Context, verifyUrl: String) {
+        val cleanUrl = verifyUrl.trim()
+        if (!AppSecurityHardening.verifyTrustedHttpsUrl(cleanUrl)) return
         runCatching {
-            val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(targetUrl)).apply {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(cleanUrl)).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
@@ -306,25 +297,32 @@ object QrAndPdfGenerator {
         }
         canvas.drawRect(qrBox, qrCardPaint)
         canvas.drawRect(qrBox, outerGoldPaint)
-        val qrBitmap = generateQrBitmap(verificationUrlFor(cert.verificationCode), 160)
+        val qrContent = cert.verifyUrl.trim().ifBlank { cert.certificateNumber }
+        val qrBitmap = generateQrBitmap(qrContent, 160)
         canvas.drawBitmap(qrBitmap, null, RectF(681f, 429f, 769f, 517f), null)
 
         val verifyFootPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = slateText
-            textSize = 8.5f
+            textSize = 8f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText("SCAN TO VERIFY", 725f, 535f, verifyFootPaint)
+        canvas.drawText("VERIFY THIS CERTIFICATE", 725f, 534f, verifyFootPaint)
 
-        // Subtle verification URL bottom-left
+        // Clickable/verifiable certificate code and verify_url at bottom-left
         val urlFootPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = slateText
-            textSize = 8.5f
+            textSize = 8f
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
             textAlign = Paint.Align.LEFT
         }
-        canvas.drawText("Verify Authenticity: ${verificationUrlFor(cert.verificationCode)}", 64f, 540f, urlFootPaint)
+        val displayUrl = cert.verifyUrl.trim().take(72)
+        canvas.drawText(
+            "Verify this certificate: ${cert.certificateNumber}${if (displayUrl.isNotBlank()) "  •  $displayUrl" else ""}",
+            64f,
+            540f,
+            urlFootPaint
+        )
 
         document.finishPage(page)
 
@@ -455,7 +453,7 @@ object QrAndPdfGenerator {
             putExtra(Intent.EXTRA_SUBJECT, "Debels Tech Academy Diploma - ${cert.certificateNumber}")
             putExtra(
                 Intent.EXTRA_TEXT,
-                "Verify ${cert.studentName}'s university-grade diploma (${cert.certificateNumber}): ${verificationUrlFor(cert.verificationCode)}"
+                "Verify this certificate (${cert.certificateNumber}) for ${cert.studentName}: ${cert.verifyUrl}"
             )
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }

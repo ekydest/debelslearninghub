@@ -2,4 +2,6 @@
     <string name="app_name">Debels Academy</string>
     <string name="visit_website_here_label">Visit our Website Here</string>
     <string name="official_website_host">debelsictsolutions.com.ng</string>
+    <string name="video_backend_proxy_url" translatable="false"></string>
+    <string name="github_repository" translatable="false">destinyabels/debels-tech-academy</string>
 </resources>

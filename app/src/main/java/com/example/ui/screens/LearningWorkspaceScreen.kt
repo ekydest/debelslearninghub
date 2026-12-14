@@ -1,10 +1,6 @@
 package com.example.ui.screens
 
-import android.net.Uri
-import android.widget.MediaController
-import android.widget.VideoView
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,7 +15,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,21 +25,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.MenuBook
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.ReceiptLong
-import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Timer
-import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.WorkspacePremium
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -58,18 +44,14 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScrollableTabRow
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -78,28 +60,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.Course
-import com.example.data.model.CourseLesson
+import com.example.data.model.CourseModule
+import com.example.data.model.CourseSubmodule
 import com.example.data.model.ExamAttempt
 import com.example.data.model.ExamQuestion
 import com.example.data.model.Examination
 import com.example.data.seed.DefaultLabCurriculum
+import com.example.ui.components.CertificateIssuanceErrorBanner
 import com.example.ui.components.StatusBadge
-import com.example.ui.theme.AcademicGold
 import com.example.ui.theme.CrimsonAlert
-import com.example.ui.theme.DeepNavy
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.EmeraldVerified
-import com.example.ui.theme.JetBrainsMonoFontFamily
-import com.example.ui.theme.SubtlePurple
 import com.example.ui.viewmodel.AcademyDashboardState
 import com.example.ui.viewmodel.AcademyViewModel
 import kotlinx.coroutines.delay
@@ -125,12 +102,47 @@ fun LearningWorkspaceScreen(
         else kotlinx.coroutines.flow.flowOf(emptyList())
     }.collectAsStateWithLifecycle(initialValue = emptyList())
 
+    val customLessons = state.customLessonsByCourse[course.id].orEmpty()
+    val modules = remember(course, state.modularState, customLessons, lessons) {
+        viewModel.modular.resolveModules(course, (lessons + customLessons).distinctBy { it.id })
+    }
+    val submodules = remember(course, state.modularState, customLessons, lessons) {
+        viewModel.modular.resolveSubmodules(course, (lessons + customLessons).distinctBy { it.id })
+    }
+    val orderedSubmodulePairs = remember(modules, submodules) {
+        modules.filter { it.published }.sortedBy { it.sortOrder }.flatMap { mod ->
+            submodules.filter { it.moduleId == mod.id && it.published }.sortedBy { it.sortOrder }.map { sub ->
+                mod to sub
+            }
+        }
+    }
+
+    var selectedSubmodulePair by remember(course.id) { mutableStateOf<Pair<CourseModule, CourseSubmodule>?>(null) }
+
+    val activeSubPair = selectedSubmodulePair
+    if (activeSubPair != null) {
+        val refreshedMod = modules.firstOrNull { it.id == activeSubPair.first.id } ?: activeSubPair.first
+        val refreshedSub = submodules.firstOrNull { it.id == activeSubPair.second.id } ?: activeSubPair.second
+        SubmoduleLearningScreen(
+            course = course,
+            module = refreshedMod,
+            submodule = refreshedSub,
+            orderedSubmodules = orderedSubmodulePairs,
+            state = state,
+            viewModel = viewModel,
+            onBack = { selectedSubmodulePair = null },
+            onSelectSubmodule = { m, s -> selectedSubmodulePair = m to s }
+        )
+        return
+    }
+
     val unitActivities = remember(course, lessons, state.unitLabActivities) {
         DefaultLabCurriculum.mergeUnitActivities(course, lessons, state.unitLabActivities)
     }
 
     var selectedTab by remember(course.id, initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) }
-    val tabs = listOf("Lessons (${lessons.size})", "Live Labs (${unitActivities.size})", "Final Exam")
+    val publishedModuleCount = modules.count { it.published }
+    val tabs = listOf("Modules ($publishedModuleCount)", "Live Labs (${unitActivities.size})", "Final Exam")
 
     Scaffold(
         topBar = {
@@ -150,7 +162,11 @@ fun LearningWorkspaceScreen(
         ) {
             val useScrollableTabs = maxWidth < 460.dp
             Column(modifier = Modifier.widthIn(max = 1040.dp).fillMaxSize()) {
-                if (enrollment != null && enrollment.certEligible && !enrollment.certPaid) {
+                val verifiedPayment = state.payments.firstOrNull {
+                    it.courseId == course.id && it.status == "VERIFIED" && it.verifiedOnBackend
+                }
+                val hasCert = state.certificates.any { it.courseId == course.id && it.verifyUrl.isNotBlank() }
+                if (enrollment != null && enrollment.certEligible && !hasCert) {
                     Surface(
                         color = EmeraldVerified.copy(alpha = 0.14f),
                         modifier = Modifier.fillMaxWidth()
@@ -167,15 +183,31 @@ fun LearningWorkspaceScreen(
                                 modifier = Modifier.align(Alignment.CenterVertically)
                             )
                             Button(
-                                onClick = { viewModel.openCertificationCheckout(course, enrollment) },
+                                onClick = {
+                                    if (verifiedPayment != null) {
+                                        viewModel.issueCertificateFromVerifiedPayment(verifiedPayment)
+                                    } else {
+                                        viewModel.openCertificationCheckout(course, enrollment)
+                                    }
+                                },
+                                enabled = !state.isIssuingCertificate,
                                 modifier = Modifier.testTag("workspace_get_cert_button")
                             ) {
                                 Icon(Icons.Default.WorkspacePremium, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Pay & Claim")
+                                Text(if (verifiedPayment != null) "Issue Certificate" else "Pay & Claim")
                             }
                         }
                     }
+                }
+
+                if (state.isIssuingCertificate || !state.certificateIssuanceError.isNullOrBlank()) {
+                    CertificateIssuanceErrorBanner(
+                        errorMessage = state.certificateIssuanceError,
+                        isIssuing = state.isIssuingCertificate,
+                        onRetry = { viewModel.retryCertificateIssuance() },
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
                 }
 
                 if (useScrollableTabs) {
@@ -203,13 +235,13 @@ fun LearningWorkspaceScreen(
                 }
 
                 when (selectedTab) {
-                    0 -> LessonsPane(
+                    0 -> ModularCourseOverviewPane(
                         course = course,
-                        lessons = lessons,
-                        completedIds = state.lessonProgress.filter { it.courseId == course.id && it.completed }.map { it.lessonId }.toSet(),
-                        onCompleteLesson = { les ->
-                            viewModel.completeLesson(course, les.id, lessons.map { it.id }, enrollment)
-                        },
+                        state = state,
+                        modules = modules,
+                        submodules = submodules,
+                        enrollment = enrollment,
+                        onOpenSubmodule = { mod, sub -> selectedSubmodulePair = mod to sub },
                         onGoToLabs = { selectedTab = 1 },
                         onGoToExam = { selectedTab = 2 }
                     )
@@ -257,457 +289,6 @@ fun LearningWorkspaceScreen(
             }
         }
     }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun LessonsPane(
-    course: Course,
-    lessons: List<CourseLesson>,
-    completedIds: Set<String>,
-    onCompleteLesson: (CourseLesson) -> Unit,
-    onGoToLabs: () -> Unit,
-    onGoToExam: () -> Unit
-) {
-    var selectedLesson by remember { mutableStateOf<CourseLesson?>(null) }
-    val doneCount = lessons.count { it.id in completedIds }
-    val totalCount = lessons.size.coerceAtLeast(1)
-    val progressRatio = (doneCount.toFloat() / totalCount.toFloat()).coerceIn(0f, 1f)
-
-    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Course Curriculum • ${course.academyName}",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = ElectricBlue
-                            )
-                            Text(
-                                text = "$doneCount of ${lessons.size} lessons completed",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        StatusBadge(
-                            text = "${(progressRatio * 100).toInt()}%",
-                            color = if (doneCount >= lessons.size && lessons.isNotEmpty()) EmeraldVerified else ElectricBlue
-                        )
-                    }
-                    LinearProgressIndicator(
-                        progress = { progressRatio },
-                        modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape)
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        OutlinedButton(onClick = onGoToLabs, modifier = Modifier.testTag("lessons_goto_labs_btn")) {
-                            Icon(Icons.Default.Terminal, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Open Practical Labs")
-                        }
-                        Button(onClick = onGoToExam, modifier = Modifier.testTag("lessons_goto_exam_btn")) {
-                            Icon(Icons.Default.Quiz, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Take Final Exam")
-                        }
-                    }
-                }
-            }
-        }
-
-        items(lessons, key = { it.id }) { lesson ->
-            val isDone = lesson.id in completedIds
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { selectedLesson = lesson }
-                    .testTag("lesson_card_${lesson.id}")
-            ) {
-                Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        StatusBadge(lesson.sectionTitle, SubtlePurple)
-                        StatusBadge(
-                            if (isDone) "COMPLETED" else "${lesson.durationMinutes} min",
-                            if (isDone) EmeraldVerified else ElectricBlue
-                        )
-                    }
-                    Text(lesson.title, style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        text = lesson.bodyMarkdown.replace("\n", " "),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.VideoLibrary, contentDescription = null, tint = ElectricBlue, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Video + Study Material",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = ElectricBlue
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = { selectedLesson = lesson },
-                            modifier = Modifier.testTag("open_lesson_${lesson.id}")
-                        ) {
-                            Icon(Icons.Default.MenuBook, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (isDone) "Review Lesson" else "Open Lesson")
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    val currentLesson = selectedLesson
-    if (currentLesson != null) {
-        val currentIdx = lessons.indexOfFirst { it.id == currentLesson.id }
-        val nextLesson = if (currentIdx >= 0 && currentIdx + 1 < lessons.size) lessons[currentIdx + 1] else null
-        LessonDetailDialog(
-            lesson = currentLesson,
-            isCompleted = currentLesson.id in completedIds,
-            hasNextLesson = nextLesson != null,
-            onDismiss = { selectedLesson = null },
-            onComplete = {
-                onCompleteLesson(currentLesson)
-            },
-            onNextLesson = {
-                if (nextLesson != null) selectedLesson = nextLesson
-            }
-        )
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun LessonDetailDialog(
-    lesson: CourseLesson,
-    isCompleted: Boolean,
-    hasNextLesson: Boolean,
-    onDismiss: () -> Unit,
-    onComplete: () -> Unit,
-    onNextLesson: () -> Unit
-) {
-    val totalSeconds = (lesson.durationMinutes.coerceAtLeast(1L) * 60).toInt()
-    var isPlaying by remember(lesson.id) { mutableStateOf(false) }
-    var elapsedSeconds by remember(lesson.id) { mutableIntStateOf(0) }
-    var playbackSpeed by remember(lesson.id) { mutableFloatStateOf(1.0f) }
-
-    LaunchedEffect(lesson.id, isPlaying, playbackSpeed) {
-        while (isPlaying && elapsedSeconds < totalSeconds) {
-            delay((1000L / playbackSpeed).toLong().coerceAtLeast(350L))
-            elapsedSeconds = (elapsedSeconds + 1).coerceAtMost(totalSeconds)
-            if (elapsedSeconds >= totalSeconds) {
-                isPlaying = false
-            }
-        }
-    }
-
-    val progressFraction = (elapsedSeconds.toFloat() / totalSeconds.toFloat()).coerceIn(0f, 1f)
-    val currentSegmentTitle = when {
-        progressFraction < 0.34f -> "Chapter 1 • Core Concept & Architecture Overview"
-        progressFraction < 0.68f -> "Chapter 2 • Guided Implementation & Code Walkthrough"
-        else -> "Chapter 3 • Industry Best Practices & Exam Review"
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                StatusBadge(lesson.sectionTitle, SubtlePurple)
-                Text(lesson.title, style = MaterialTheme.typography.titleLarge)
-            }
-        },
-        text = {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 460.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                // Video Lesson Player (Embedded Native VideoView for uploaded/HTTP videos + Interactive Chapter Guide)
-                val hasDirectVideo = lesson.videoUrl.startsWith("http://", ignoreCase = true) ||
-                    lesson.videoUrl.startsWith("https://", ignoreCase = true) ||
-                    lesson.videoUrl.startsWith("file://", ignoreCase = true) ||
-                    lesson.videoUrl.startsWith("content://", ignoreCase = true)
-
-                if (hasDirectVideo) {
-                    item {
-                        var videoError by remember(lesson.id, lesson.videoUrl) { mutableStateOf<String?>(null) }
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = Color.Black,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column {
-                                Box(modifier = Modifier.fillMaxWidth().height(200.dp)) {
-                                    AndroidView(
-                                        factory = { ctx ->
-                                            VideoView(ctx).apply {
-                                                val controller = MediaController(ctx)
-                                                controller.setAnchorView(this)
-                                                setMediaController(controller)
-                                                setOnPreparedListener { mp ->
-                                                    mp.isLooping = false
-                                                }
-                                                setOnErrorListener { _, _, _ ->
-                                                    videoError = "Unable to stream video (${lesson.videoUrl.take(40)}). Study notes remain accessible below."
-                                                    true
-                                                }
-                                                setVideoURI(Uri.parse(lesson.videoUrl))
-                                                requestFocus()
-                                            }
-                                        },
-                                        update = { view ->
-                                            val targetUri = Uri.parse(lesson.videoUrl)
-                                            if (view.tag != lesson.videoUrl) {
-                                                view.tag = lesson.videoUrl
-                                                view.setVideoURI(targetUri)
-                                            }
-                                        },
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                }
-                                if (!videoError.isNullOrBlank()) {
-                                    Text(
-                                        text = videoError!!,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = AcademicGold,
-                                        modifier = Modifier.padding(10.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                item {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = DeepNavy,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(
-                                    Brush.verticalGradient(
-                                        listOf(Color(0xFF0B1723), Color(0xFF132944))
-                                    )
-                                )
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                StatusBadge("HD VIDEO LESSON", ElectricBlue)
-                                TextButton(
-                                    onClick = {
-                                        playbackSpeed = when (playbackSpeed) {
-                                            1.0f -> 1.25f
-                                            1.25f -> 1.5f
-                                            else -> 1.0f
-                                        }
-                                    },
-                                    modifier = Modifier.testTag("video_speed_button")
-                                ) {
-                                    Icon(Icons.Default.Speed, contentDescription = "Playback speed", tint = Color(0xFF93C5FD), modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("${playbackSpeed}x", color = Color(0xFF93C5FD))
-                                }
-                            }
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Surface(
-                                    color = if (isPlaying) AcademicGold else ElectricBlue,
-                                    shape = CircleShape,
-                                    modifier = Modifier
-                                        .size(52.dp)
-                                        .clickable {
-                                            if (elapsedSeconds >= totalSeconds) elapsedSeconds = 0
-                                            isPlaying = !isPlaying
-                                        }
-                                        .testTag("video_play_pause_button")
-                                ) {
-                                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                            contentDescription = if (isPlaying) "Pause video lesson" else "Play video lesson",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(28.dp)
-                                        )
-                                    }
-                                }
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        text = currentSegmentTitle,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = Color.White,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = if (isPlaying) "Playing lecture walkthrough • Stream active" else "Tap play to stream interactive video lesson",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = Color(0xFF93C5FD)
-                                    )
-                                }
-                            }
-
-                            Column {
-                                Slider(
-                                    value = elapsedSeconds.toFloat(),
-                                    onValueChange = { elapsedSeconds = it.toInt() },
-                                    valueRange = 0f..totalSeconds.toFloat(),
-                                    colors = SliderDefaults.colors(
-                                        thumbColor = Color(0xFF38BDF8),
-                                        activeTrackColor = Color(0xFF38BDF8),
-                                        inactiveTrackColor = Color(0xFF1E3A5F)
-                                    )
-                                )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = "%02d:%02d".format(elapsedSeconds / 60, elapsedSeconds % 60),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color(0xFFCBD5E1)
-                                    )
-                                    Text(
-                                        text = "%02d:%02d".format(totalSeconds / 60, totalSeconds % 60),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color(0xFFCBD5E1)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Study Materials Header
-                item {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.MenuBook, contentDescription = null, tint = ElectricBlue, modifier = Modifier.size(20.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Comprehensive Study Material & Lecture Notes", style = MaterialTheme.typography.titleMedium, color = ElectricBlue)
-                    }
-                }
-
-                item {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = lesson.bodyMarkdown,
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.padding(12.dp)
-                        )
-                    }
-                }
-
-                if (lesson.codeSnippet.isNotBlank()) {
-                    item {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("Practical Code / Reference Example", style = MaterialTheme.typography.labelLarge)
-                            Surface(
-                                color = DeepNavy,
-                                shape = MaterialTheme.shapes.small,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = lesson.codeSnippet,
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    color = Color(0xFF93C5FD),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.padding(12.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (lesson.attachmentName.isNotBlank()) {
-                    item {
-                        Surface(
-                            color = AcademicGold.copy(alpha = 0.12f),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Default.AttachFile, contentDescription = null, tint = AcademicGold, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Study Resource Included: ${lesson.attachmentName}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (hasNextLesson) {
-                    OutlinedButton(
-                        onClick = onNextLesson,
-                        modifier = Modifier.testTag("next_lesson_button")
-                    ) {
-                        Text("Next")
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(16.dp))
-                    }
-                }
-                Button(
-                    onClick = onComplete,
-                    enabled = !isCompleted,
-                    modifier = Modifier.testTag("complete_lesson_button")
-                ) {
-                    Icon(if (isCompleted) Icons.Default.CheckCircle else Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(if (isCompleted) "Completed" else "Mark Completed")
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Close")
-            }
-        }
-    )
 }
 
 private data class QuestionReview(

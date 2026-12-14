@@ -28,7 +28,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Send
@@ -57,7 +56,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -65,7 +63,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.util.QrAndPdfGenerator
 import com.example.data.model.Academy
 import com.example.data.model.CertificateRecord
 import com.example.data.model.Course
@@ -818,165 +815,74 @@ private fun CertificateVerificationContent(
     verifySearched: Boolean,
     onVerify: (String) -> Unit
 ) {
-    val context = LocalContext.current
     var query by remember { mutableStateOf("") }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val stackSearch = maxWidth < 460.dp
-        LazyColumn(
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            item {
-                Text("Public Certificate Verification", style = MaterialTheme.typography.headlineMedium)
-                Text(
-                    "Verify Debels Tech Academy certificates online via debelsictsolutions.com.ng or check your local/cloud registry below.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            Text("Certificate Verification", style = MaterialTheme.typography.headlineMedium)
+            Text(
+                "Enter a certificate code or verification URL to inspect its status and verification QR code.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    label = { Text("Certificate Code or Verify URL") },
+                    leadingIcon = { Icon(Icons.Default.QrCodeScanner, contentDescription = null) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("verify_cert_input")
                 )
-            }
-            item {
-                Surface(
-                    color = ElectricBlue.copy(alpha = 0.08f),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
+                Button(
+                    onClick = { onVerify(query) },
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("verify_cert_button")
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Icon(Icons.Default.Public, contentDescription = "Official Website Portal", tint = ElectricBlue)
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Connected Verification Landing Page",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = QrAndPdfGenerator.OFFICIAL_WEBSITE_URL,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = ElectricBlue
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = { QrAndPdfGenerator.openWebsiteVerification(context, query) },
-                            modifier = Modifier.testTag("open_website_landing_top_button")
-                        ) {
-                            Text("Visit Site")
-                        }
-                    }
+                    Icon(Icons.Default.Verified, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Verify Certificate")
                 }
             }
+        }
+        if (verifySearched) {
             item {
-                if (stackSearch) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = query,
-                            onValueChange = { query = it },
-                            label = { Text("Certificate No. or QR Code") },
-                            leadingIcon = { Icon(Icons.Default.QrCodeScanner, contentDescription = null) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().testTag("verify_cert_input")
-                        )
-                        Button(
-                            onClick = {
-                                onVerify(query)
-                                QrAndPdfGenerator.openWebsiteVerification(context, query)
-                            },
-                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("verify_cert_website_button")
+                if (verifiedCert != null) {
+                    val statusColor = if (verifiedCert.status == "VALID") EmeraldVerified else CrimsonAlert
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Verify on debelsictsolutions.com.ng")
-                        }
-                        OutlinedButton(
-                            onClick = { onVerify(query) },
-                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("verify_cert_button")
-                        ) {
-                            Text("Check In-App Registry Only")
+                            Icon(Icons.Default.Verified, contentDescription = "Verified", tint = statusColor, modifier = Modifier.size(40.dp))
+                            StatusBadge("STATUS: ${verifiedCert.status}", statusColor)
+                            Text(verifiedCert.studentName, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
+                            Text(verifiedCert.courseName, style = MaterialTheme.typography.titleMedium, color = ElectricBlue, textAlign = TextAlign.Center)
+                            Text("Academy: ${verifiedCert.academyName}", style = MaterialTheme.typography.bodyMedium)
+                            Text("Certificate Code: ${verifiedCert.certificateNumber}", style = MaterialTheme.typography.labelSmall)
+                            Text("Issued: ${verifiedCert.issuedDateText} • ${verifiedCert.organizationName}", style = MaterialTheme.typography.bodySmall)
+                            if (verifiedCert.revocationReason.isNotBlank()) {
+                                Text("Note: ${verifiedCert.revocationReason}", color = CrimsonAlert, style = MaterialTheme.typography.bodySmall)
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            QrCodePreview(
+                                certificateCode = verifiedCert.certificateNumber,
+                                verifyUrl = verifiedCert.verifyUrl
+                            )
                         }
                     }
                 } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedTextField(
-                            value = query,
-                            onValueChange = { query = it },
-                            label = { Text("Certificate Number (DTA-...) or Verification Code") },
-                            leadingIcon = { Icon(Icons.Default.QrCodeScanner, contentDescription = null) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().testTag("verify_cert_input")
-                        )
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = {
-                                    onVerify(query)
-                                    QrAndPdfGenerator.openWebsiteVerification(context, query)
-                                },
-                                modifier = Modifier.height(48.dp).testTag("verify_cert_website_button")
-                            ) {
-                                Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Verify on debelsictsolutions.com.ng")
-                            }
-                            OutlinedButton(
-                                onClick = { onVerify(query) },
-                                modifier = Modifier.height(48.dp).testTag("verify_cert_button")
-                            ) {
-                                Text("Check In-App Registry")
-                            }
-                        }
-                    }
-                }
-            }
-            if (verifySearched) {
-                item {
-                    if (verifiedCert != null) {
-                        val statusColor = if (verifiedCert.status == "VALID") EmeraldVerified else CrimsonAlert
-                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth().padding(18.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Icon(Icons.Default.Verified, contentDescription = "Verified", tint = statusColor, modifier = Modifier.size(40.dp))
-                                StatusBadge("STATUS: ${verifiedCert.status}", statusColor)
-                                Text(verifiedCert.studentName, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
-                                Text(verifiedCert.courseName, style = MaterialTheme.typography.titleMedium, color = ElectricBlue, textAlign = TextAlign.Center)
-                                Text("Academy: ${verifiedCert.academyName}", style = MaterialTheme.typography.bodyMedium)
-                                Text("Certificate No: ${verifiedCert.certificateNumber}", style = MaterialTheme.typography.labelSmall)
-                                Text("Issued: ${verifiedCert.issuedDateText} • ${verifiedCert.organizationName}", style = MaterialTheme.typography.bodySmall)
-                                if (verifiedCert.revocationReason.isNotBlank()) {
-                                    Text("Note: ${verifiedCert.revocationReason}", color = CrimsonAlert, style = MaterialTheme.typography.bodySmall)
-                                }
-                                Spacer(modifier = Modifier.height(6.dp))
-                                QrCodePreview(verificationCode = verifiedCert.verificationCode)
-                                Button(
-                                    onClick = { QrAndPdfGenerator.openWebsiteVerification(context, verifiedCert.verificationCode) },
-                                    modifier = Modifier.fillMaxWidth().testTag("verified_open_website_button")
-                                ) {
-                                    Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Verify on debelsictsolutions.com.ng")
-                                }
-                            }
-                        }
-                    } else {
-                        Surface(color = CrimsonAlert.copy(alpha = 0.08f), shape = MaterialTheme.shapes.medium) {
-                            Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text(
-                                    "No matching certificate found in this device's local cache. Verify directly on the official Debels ICT Solutions website:",
-                                    color = CrimsonAlert
-                                )
-                                Button(
-                                    onClick = { QrAndPdfGenerator.openWebsiteVerification(context, query) },
-                                    modifier = Modifier.fillMaxWidth().testTag("fallback_open_website_button")
-                                ) {
-                                    Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Open debelsictsolutions.com.ng")
-                                }
-                            }
+                    Surface(color = CrimsonAlert.copy(alpha = 0.08f), shape = MaterialTheme.shapes.medium) {
+                        Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                "No matching certificate found in the registry. Confirm the certificate code or scan the QR code on the certificate.",
+                                color = CrimsonAlert
+                            )
                         }
                     }
                 }

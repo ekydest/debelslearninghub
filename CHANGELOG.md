@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.0.0 — Modular Course Studio, Firebase AI Video Lessons & Resilient Auto-Updater
+
+### What's New
+- **Modular 3-Level Course Architecture:** Courses now organize cleanly into Level 2 Modules (with drag-and-drop reordering, objectives, and completion gates) and Level 3 Submodules (notes, AI video lessons, synced transcripts, downloadable study files, practice exercises, and 5-type assessments).
+- **Firebase AI Logic & Automated Lesson-to-Video Studio:** Uses `Firebase.ai` + App Check (zero client API keys) to extract uploaded notes (PDF, DOC/DOCX, PPT/PPTX, TXT, images), generate grounded teaching scripts, summaries, and worked concept explanations, synthesize instructor voice narration, render 16px-aligned `960x544` slides, and mux complete `.mp4` lesson videos with lossless job recovery (`Pending`, `Processing`, `Generating narration`, `Rendering video`, `Completed`, `Failed`).
+- **Fixed GitHub Release Access & Automatic Startup Updater:** Dynamically binds to the repository's `owner/repo` at CI build time and via Super Admin / Cloud Firestore sync, falls back from GitHub REST API to public `releases.atom` and `/tags` feeds on HTTP 403/404, adds a live release manifest sync in Firestore, and fixes APK CDN download headers for one-tap automatic updates.
+
 ## v1.1.3 — Immutable Admin ID, Update-Safe Student Database & Student Release Issues Loader
 
 ### What's New
